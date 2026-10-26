@@ -5,6 +5,9 @@ server:
 spring:
   application:
     name: assessment-service
+  mvc:
+    problemdetails:
+      enabled: true
   threads:
     virtual:
       enabled: true
