@@ -1,0 +1,15 @@
+info:
+  name: 1. Create Question Bank
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: http://localhost:8084/api/v1/instructor/question-banks
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
