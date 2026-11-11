@@ -19,6 +19,9 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.web.bind.annotation.PathVariable;
+import com.brainzone.assessment.dto.response.PublishQuizResponse;
+
 @RestController
 @RequestMapping("/api/v1/instructor/quizzes")
 @RequiredArgsConstructor
@@ -40,5 +43,18 @@ public class InstructorQuizController {
         log.info("Instructor {} creating quiz '{}'", instructorId, request.getTitle());
         QuizResponse response = quizService.createQuiz(instructorId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/{id}/publish")
+    public ResponseEntity<PublishQuizResponse> publishQuiz(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @PathVariable UUID id
+    ) {
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+                ? UUID.fromString(userIdHeader)
+                : DEFAULT_MOCK_INSTRUCTOR_ID;
+        log.info("Instructor {} publishing quiz {}", instructorId, id);
+        PublishQuizResponse response = quizService.publishQuiz(instructorId, id);
+        return ResponseEntity.ok(response);
     }
 }
