@@ -1,0 +1,36 @@
+info:
+  name: 2. Create Question
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: http://localhost:8084/api/v1/instructor/questions
+  headers:
+    - name: X-User-Id
+      value: 22222222-2222-2222-2222-222222222222
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "bankId": "9fd68df8-6a6e-45ae-8042-ce9123f9e6f0",
+        "questionText": "Phương thức giao tiếp nào sau đây là đồng bộ (Synchronous) trong Spring Cloud?",
+        "questionType": "SINGLE_CHOICE",
+        "defaultPoints": 1.00,
+        "explanation": "OpenFeign/REST là lời gọi đồng bộ (blocking I/O); RabbitMQ và Kafka là giao tiếp bất đồng bộ qua message broker.",
+        "answers": [
+          {
+            "answerText": "Apache Kafka Event Stream",
+            "isCorrect": false,
+            "displayOrder": 3
+          }]
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

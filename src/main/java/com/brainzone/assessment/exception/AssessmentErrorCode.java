@@ -9,6 +9,7 @@ public enum AssessmentErrorCode {
     FORBIDDEN_OPERATION(HttpStatus.FORBIDDEN, "Forbidden Operation", "Cố tình truy cập hoặc thao tác trên tài nguyên không thuộc quyền sở hữu."),
 
     // 404 Not Found
+    QUESTION_BANK_NOT_FOUND(HttpStatus.NOT_FOUND, "Question Bank Not Found", "Không tìm thấy ngân hàng câu hỏi trong hệ thống."),
     QUIZ_NOT_FOUND(HttpStatus.NOT_FOUND, "Quiz Not Found", "Không tìm thấy mã bài thi Quiz trong hệ thống."),
     QUESTION_NOT_FOUND(HttpStatus.NOT_FOUND, "Question Not Found", "Không tìm thấy câu hỏi trong ngân hàng câu hỏi."),
     ATTEMPT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attempt Not Found", "Không tìm thấy phiên làm bài thi tương ứng."),
@@ -24,6 +25,7 @@ public enum AssessmentErrorCode {
     ATTEMPT_EXPIRED(HttpStatus.UNPROCESSABLE_ENTITY, "Attempt Expired", "Thời gian làm bài đã hết vượt quá Grace Period 15 giây."),
     INVALID_ANSWER_SELECTION(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid Answer Selection", "Phương án trả lời gửi lên không thuộc danh mục đáp án hợp lệ."),
     INVALID_QUIZ_CONFIGURATION(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid Quiz Configuration", "Cấu hình bài thi không hợp lệ theo quy tắc khảo thí."),
+    INVALID_QUESTION_DATA(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid Question Data", "Dữ liệu câu hỏi hoặc phương án đáp án không hợp lệ theo quy tắc khảo thí."),
 
     // 429 Too Many Requests
     RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "Rate Limit Exceeded", "Học viên gửi quá nhiều yêu cầu bắt đầu/nộp bài trong khoảng thời gian ngắn."),
