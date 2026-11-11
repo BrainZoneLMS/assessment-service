@@ -1,0 +1,44 @@
+package com.brainzone.assessment.controller;
+
+import java.util.UUID;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.brainzone.assessment.dto.request.CreateQuizRequest;
+import com.brainzone.assessment.dto.response.QuizResponse;
+import com.brainzone.assessment.service.QuizService;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
+@RestController
+@RequestMapping("/api/v1/instructor/quizzes")
+@RequiredArgsConstructor
+@Validated
+@Slf4j
+public class InstructorQuizController {
+    private final QuizService quizService;
+    private static final UUID DEFAULT_MOCK_INSTRUCTOR_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
+
+    @PostMapping
+    public ResponseEntity<QuizResponse> createQuiz(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @Valid @RequestBody CreateQuizRequest request
+    ) {
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader)
+            : DEFAULT_MOCK_INSTRUCTOR_ID;
+
+        log.info("Instructor {} creating quiz '{}'", instructorId, request.getTitle());
+        QuizResponse response = quizService.createQuiz(instructorId, request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+}
