@@ -1,0 +1,23 @@
+package com.brainzone.assessment.repository;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import com.brainzone.assessment.entity.QuizAttempt;
+import com.brainzone.assessment.enums.AttemptStatus;
+
+@Repository
+public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, UUID> {
+    // Lấy toàn bộ lượt thi của học viên cho 1 bài quiz, sắp xếp theo lần thi giảm dần
+    List<QuizAttempt> findByQuizIdAndStudentIdOrderByAttemptNumberDesc(UUID quizId, UUID studentId);
+
+    // Tìm lượt thi đang làm dở
+    Optional<QuizAttempt> findFirstByQuizIdAndStudentIdAndStatus(UUID quizId, UUID studentId, AttemptStatus status);
+
+    // Đếm tổng số lượt thi
+    long countByQuizIdAndStudentId(UUID quizId, UUID studentId);
+}

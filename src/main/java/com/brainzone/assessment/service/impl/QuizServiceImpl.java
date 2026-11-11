@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.Objects;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,15 +14,19 @@ import com.brainzone.assessment.dto.request.CreateQuizRequest;
 import com.brainzone.assessment.dto.request.QuestionAssignmentRequest;
 import com.brainzone.assessment.dto.response.PublishQuizResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
+import com.brainzone.assessment.dto.response.QuizOverviewResponse;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
 import com.brainzone.assessment.entity.QuizQuestion;
+import com.brainzone.assessment.entity.QuizAttempt;
 import com.brainzone.assessment.enums.QuizStatus;
+import com.brainzone.assessment.enums.AttemptStatus;
 import com.brainzone.assessment.exception.AssessmentErrorCode;
 import com.brainzone.assessment.exception.AssessmentException;
 import com.brainzone.assessment.repository.QuestionRepository;
 import com.brainzone.assessment.repository.QuizQuestionRepository;
 import com.brainzone.assessment.repository.QuizRepository;
+import com.brainzone.assessment.repository.QuizAttemptRepository;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
@@ -33,6 +39,7 @@ public class QuizServiceImpl implements QuizService {
     private final QuizRepository quizRepository;
     private final QuizQuestionRepository quizQuestionRepository;
     private final QuestionRepository questionRepository;
+    private final QuizAttemptRepository quizAttemptRepository;
 
     @Override
     @Transactional
@@ -136,6 +143,73 @@ public class QuizServiceImpl implements QuizService {
                 .totalQuestions(quizQuestions.size())
                 .maxScore(maxScore)
                 .publishedAt(Instant.now())
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QuizOverviewResponse getQuizOverview(UUID studentId, UUID quizId) {
+        log.info("Fetching quiz overview: studentId={}, quizId={}", studentId, quizId);
+
+        // 1. Tìm thông tin bài Quiz
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUIZ_NOT_FOUND));
+
+        // 2. Lấy cấu trúc câu hỏi và tính tổng điểm tối đa
+        List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quizId);
+        int totalQuestions = quizQuestions.size();
+        BigDecimal maxScore = quizQuestions.stream()
+                .map(q -> q.getPoints() != null ? q.getPoints() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        // 3. Lấy lịch sử các lần thi của học viên
+        List<QuizAttempt> attempts = quizAttemptRepository.findByQuizIdAndStudentIdOrderByAttemptNumberDesc(quizId, studentId);
+
+        // Đếm các lần thi đã nộp/kết thúc
+        int attemptsUsed = (int) attempts.stream()
+                .filter(a -> a.getStatus() != AttemptStatus.IN_PROGRESS)
+                .count();
+
+        // Kiểm tra xem có phiên thi nào đang làm dở không
+        Optional<QuizAttempt> activeAttemptOpt = attempts.stream()
+                .filter(a -> a.getStatus() == AttemptStatus.IN_PROGRESS)
+                .findFirst();
+        UUID activeAttemptId = activeAttemptOpt.map(QuizAttempt::getId).orElse(null);
+
+        // Tính điểm cao nhất
+        BigDecimal bestScore = attempts.stream()
+                .filter(a -> a.getStatus() != AttemptStatus.IN_PROGRESS)
+                .map(QuizAttempt::getScorePercent)
+                .filter(Objects::nonNull)
+                .max(BigDecimal::compareTo)
+                .orElse(BigDecimal.ZERO);
+        
+        // Kiểm tra học viên đã vượt qua bài quiz chưa
+        boolean hasPassed = attempts.stream()
+            .anyMatch(a -> Boolean.TRUE.equals(a.getPassed())
+            || (a.getScorePercent() != null && a.getScorePercent().compareTo(quiz.getPassingScorePercent()) >= 0));
+
+        int remainingRetakes = Math.max(0, quiz.getMaxRetakes() - attemptsUsed);
+        
+        // Điều kiện được bấm bắt đầu: Bài thi phải PUBLISHED VÀ (đang có bài thi dở HOẶC còn lượt làm bài)
+        boolean canStart = quiz.getStatus() == QuizStatus.PUBLISHED
+                && (activeAttemptOpt.isPresent() || remainingRetakes > 0);
+
+        return QuizOverviewResponse.builder()
+                .quizId(quiz.getId())
+                .title(quiz.getTitle())
+                .description(quiz.getDescription())
+                .durationMinutes(quiz.getDurationMinutes())
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .totalQuestions(totalQuestions)
+                .maxScore(maxScore)
+                .maxRetakes(quiz.getMaxRetakes())
+                .attemptsUsed(attemptsUsed)
+                .remainingRetakes(remainingRetakes)
+                .bestScore(bestScore)
+                .hasPassed(hasPassed)
+                .canStart(canStart)
+                .activeAttemptId(activeAttemptId)
                 .build();
     }
 }
