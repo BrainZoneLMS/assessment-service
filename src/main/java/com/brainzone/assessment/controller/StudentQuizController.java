@@ -9,8 +9,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.PostMapping;
 
 import com.brainzone.assessment.dto.response.QuizOverviewResponse;
+import com.brainzone.assessment.dto.response.StartQuizResponse;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
@@ -38,6 +40,21 @@ public class StudentQuizController {
         
         log.info("Student {} requesting overview for quiz {}", studentId, id);
         QuizOverviewResponse response = quizService.getQuizOverview(studentId, id);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Bắt đầu làm bài thi - Check Feign API 10 & Xáo trộn đề thi Fisher-Yates
+     */
+    @PostMapping("/{id}/start")
+    public ResponseEntity<StartQuizResponse> startQuiz(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @PathVariable UUID id
+    ) {
+        UUID studentId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
+        log.info("Student {} starting quiz {}", studentId, id);
+        StartQuizResponse response = quizService.startQuiz(studentId, id);
         return ResponseEntity.ok(response);
     }
 }

@@ -20,4 +20,7 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, UUID> 
 
     // Đếm tổng số lượt thi
     long countByQuizIdAndStudentId(UUID quizId, UUID studentId);
+
+    // Đếm số lượt thi đã kết thúc
+    long countByQuizIdAndStudentIdAndStatusNot(UUID quizId, UUID studentId, AttemptStatus status);
 }
