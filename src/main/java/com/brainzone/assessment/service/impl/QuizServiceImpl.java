@@ -40,6 +40,7 @@ import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.response.AttemptHistoryItemResponse;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
 import com.brainzone.assessment.dto.response.AttemptDetailResponse;
+import com.brainzone.assessment.dto.response.QuizSummaryResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
@@ -929,6 +930,33 @@ public class QuizServiceImpl implements QuizService {
                 .startedAt(attempt.getStartedAt())
                 .submittedAt(attempt.getSubmittedAt())
                 .reviewDetails(reviewDetails)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QuizSummaryResponse getQuizSummary(UUID quizId) {
+        log.info("Internal OpenFeign call: fetching quiz summary for quizId={}", quizId);
+
+        // 1. Tìm thông tin bài Quiz
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUIZ_NOT_FOUND));
+
+        // 2. Lấy danh sách câu hỏi gán trong Quiz và tính tổng điểm tối đa
+        List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quizId);
+        int totalQuestions = quizQuestions.size();
+        BigDecimal maxScore = quizQuestions.stream()
+                .map(q -> q.getPoints() != null ? q.getPoints() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        return QuizSummaryResponse.builder()
+                .quizId(quiz.getId())
+                .title(quiz.getTitle())
+                .status(quiz.getStatus())
+                .durationMinutes(quiz.getDurationMinutes())
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .totalQuestions(totalQuestions)
+                .maxScore(maxScore)
                 .build();
     }
 }

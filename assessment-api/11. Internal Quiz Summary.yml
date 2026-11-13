@@ -1,0 +1,15 @@
+info:
+  name: 11. Internal Quiz Summary
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://localhost:8084/internal/quizzes/d8a8ad20-42ab-4b2e-b49b-32245838afb4/summary
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
