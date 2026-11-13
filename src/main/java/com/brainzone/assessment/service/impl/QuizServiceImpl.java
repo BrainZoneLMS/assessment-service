@@ -17,6 +17,8 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import com.brainzone.assessment.client.EnrollmentClient;
 import com.brainzone.assessment.dto.request.CreateQuizRequest;
@@ -26,12 +28,16 @@ import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.dto.response.ExamAnswerResponse;
 import com.brainzone.assessment.dto.response.ExamQuestionResponse;
+import com.brainzone.assessment.dto.response.PaginationMetadata;
 import com.brainzone.assessment.dto.response.PublishQuizResponse;
 import com.brainzone.assessment.dto.response.QuizOverviewResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.dto.response.StartQuizResponse;
 import com.brainzone.assessment.dto.response.QuestionReviewDetailResponse;
+import com.brainzone.assessment.dto.response.QuizAttemptsHistoryData;
+import com.brainzone.assessment.dto.response.QuizAttemptsHistoryResponse;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
+import com.brainzone.assessment.dto.response.AttemptHistoryItemResponse;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
@@ -763,6 +769,76 @@ public class QuizServiceImpl implements QuizService {
                 .isBestScoreUpdated(false)
                 .isAutoSubmitted(attempt.getStatus() == AttemptStatus.TIMED_OUT)
                 .submittedAt(attempt.getSubmittedAt())
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QuizAttemptsHistoryResponse getQuizAttemptsHistory(UUID studentId, UUID quizId, Pageable pageable) {
+        log.info("Fetching attempts history: studentId={}, quizId={}, page={}", studentId, quizId, pageable.getPageNumber());
+
+        // 1. Kiểm tra bài Quiz có tồn tại không
+        Quiz quiz = quizRepository.findById(quizId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUIZ_NOT_FOUND));
+
+        // 2. Truy vấn phân trang các lượt thi của học viên
+        Page<QuizAttempt> attemptPage = quizAttemptRepository.findByQuizIdAndStudentId(quizId, studentId, pageable);
+
+        // 3. Tính toán các chỉ số tổng thể của học viên đối với bài thi này
+        List<QuizAttempt> allAttempts = quizAttemptRepository.findByQuizIdAndStudentIdOrderByAttemptNumberDesc(quizId, studentId);
+
+        int attemptsUsed = (int) allAttempts.stream()
+            .filter(a -> a.getStatus() != AttemptStatus.IN_PROGRESS)
+            .count();
+
+        int remainingRetakes = Math.max(0, quiz.getMaxRetakes() - attemptsUsed);
+
+        BigDecimal bestScore = allAttempts.stream()
+            .filter(a -> a.getStatus() != AttemptStatus.IN_PROGRESS)
+            .map(QuizAttempt::getScorePercent)
+            .filter(Objects::nonNull)
+            .max(BigDecimal::compareTo)
+            .orElse(BigDecimal.ZERO);
+
+        boolean hasPassed = allAttempts.stream()
+            .anyMatch(a -> Boolean.TRUE.equals(a.getPassed()) || (a.getScorePercent() != null && a.getScorePercent().compareTo(quiz.getPassingScorePercent()) >= 0));
+        
+        // 4. Ánh xạ danh sách phân trang
+        List<AttemptHistoryItemResponse> attemptItems = attemptPage.getContent().stream()
+            .map(a -> AttemptHistoryItemResponse.builder()
+                    .attemptId(a.getId())
+                    .attemptNumber(a.getAttemptNumber())
+                    .status(a.getStatus())
+                    .totalScore(a.getTotalScore())
+                    .maxScore(a.getMaxScore())
+                    .scorePercent(a.getScorePercent())
+                    .passed(a.getPassed())
+                    .startedAt(a.getStartedAt())
+                    .submittedAt(a.getSubmittedAt())
+                    .build())
+            .toList();
+
+        // 5. Đóng gói Pagination Metadata
+        PaginationMetadata pagination = PaginationMetadata.builder()
+                .page(attemptPage.getNumber())
+                .size(attemptPage.getSize())
+                .totalElements(attemptPage.getTotalElements())
+                .totalPages(attemptPage.getTotalPages())
+                .last(attemptPage.isLast())
+                .build();
+
+        QuizAttemptsHistoryData data = QuizAttemptsHistoryData.builder()
+                .quizId(quiz.getId())
+                .maxRetakes(quiz.getMaxRetakes())
+                .remainingRetakes(remainingRetakes)
+                .bestScore(bestScore)
+                .hasPassed(hasPassed)
+                .attempts(attemptItems)
+                .build();
+
+        return QuizAttemptsHistoryResponse.builder()
+                .data(data)
+                .pagination(pagination)
                 .build();
     }
 }

@@ -11,6 +11,8 @@ import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
+import com.brainzone.assessment.dto.response.QuizAttemptsHistoryResponse;
+import org.springframework.data.domain.Pageable;
 
 
 public interface QuizService {
@@ -25,4 +27,8 @@ public interface QuizService {
     SubmitQuizResponse submitQuiz(UUID studentId, UUID attemptId, SubmitQuizRequest request);
 
     AutoSubmitQuizResponse autoSubmitQuiz(UUID studentId, UUID attemptId, AutoSubmitQuizRequest request);
+
+    QuizAttemptsHistoryResponse getQuizAttemptsHistory( 
+        UUID studentId, UUID quizId, Pageable pageable
+    );
 }

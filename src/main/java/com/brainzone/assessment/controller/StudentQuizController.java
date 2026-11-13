@@ -2,6 +2,8 @@ package com.brainzone.assessment.controller;
 
 import java.util.UUID;
 
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +19,7 @@ import com.brainzone.assessment.dto.response.StartQuizResponse;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
+import com.brainzone.assessment.dto.response.QuizAttemptsHistoryResponse;
 import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.service.QuizService;
 
@@ -93,6 +96,24 @@ public class StudentQuizController {
 
         log.info("Auto-submitting attempt {} for student {}", attemptId, studentId);
         AutoSubmitQuizResponse response = quizService.autoSubmitQuiz(studentId, attemptId, request);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Lấy danh sách lịch sử các lần thi của học viên (kèm phân trang)
+    */
+    @GetMapping("/{id}/attempts")
+    public ResponseEntity<QuizAttemptsHistoryResponse> getQuizAttemptsHistory(
+        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+        @PathVariable UUID id,
+        @PageableDefault(page = 0, size = 20, sort = "attemptNumber", 
+            direction =  org.springframework.data.domain.Sort.Direction.DESC) Pageable pageable 
+    ) {
+        UUID studentId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
+
+        log.info("API 9: Student {} requesting attempt history for quiz {}", studentId, id);
+        QuizAttemptsHistoryResponse response = quizService.getQuizAttemptsHistory(studentId, id, pageable);
         return ResponseEntity.ok(response);
     }
 }

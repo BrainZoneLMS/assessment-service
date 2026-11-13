@@ -6,6 +6,8 @@ import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Page;
 
 import com.brainzone.assessment.entity.QuizAttempt;
 import com.brainzone.assessment.enums.AttemptStatus;
@@ -23,4 +25,9 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, UUID> 
 
     // Đếm số lượt thi đã kết thúc
     long countByQuizIdAndStudentIdAndStatusNot(UUID quizId, UUID studentId, AttemptStatus status);
+
+    // Lấy danh sách lượt thi của học viên có hỗ trợ phân trang
+    Page <QuizAttempt> findByQuizIdAndStudentId(
+        UUID quizId, UUID studentId, Pageable pageable
+    );
 }
