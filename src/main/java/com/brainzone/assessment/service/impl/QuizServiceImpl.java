@@ -23,6 +23,7 @@ import com.brainzone.assessment.dto.request.CreateQuizRequest;
 import com.brainzone.assessment.dto.request.QuestionAssignmentRequest;
 import com.brainzone.assessment.dto.request.SubmitAnswerItemRequest;
 import com.brainzone.assessment.dto.request.SubmitQuizRequest;
+import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.dto.response.ExamAnswerResponse;
 import com.brainzone.assessment.dto.response.ExamQuestionResponse;
 import com.brainzone.assessment.dto.response.PublishQuizResponse;
@@ -31,6 +32,7 @@ import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.dto.response.StartQuizResponse;
 import com.brainzone.assessment.dto.response.QuestionReviewDetailResponse;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
+import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
@@ -592,6 +594,175 @@ public class QuizServiceImpl implements QuizService {
                 .isBestScoreUpdated(false)
                 .submittedAt(attempt.getSubmittedAt())
                 .reviewDetails(Collections.emptyList())
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public AutoSubmitQuizResponse autoSubmitQuiz(UUID studentId, UUID attemptId, AutoSubmitQuizRequest request) {
+        log.info("Auto-submitting quiz attempt: studentId={}, attemptId={}", studentId, attemptId);
+
+        // 1. Tìm phiên làm bài thi
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.ATTEMPT_NOT_FOUND));
+
+        if (!attempt.getStudentId().equals(studentId)) {
+            throw new AssessmentException(AssessmentErrorCode.FORBIDDEN_OPERATION);
+        }
+
+        // 2. Nếu đã nộp trước đó thì trả về kết quả ngay
+        if (attempt.getStatus() == AttemptStatus.TIMED_OUT || attempt.getStatus() == AttemptStatus.GRADED) {
+            log.info("Attempt {} is already finalized with status {}. Returning existing result.", attemptId, attempt.getStatus());
+            return buildAlreadyFinalizedAutoSubmitResponse(attempt, studentId);
+        }
+
+        // 3. THU THẬP VÀ CHẤM ĐIỂM CÁC CÂU ĐÃ KỊP TRẢ LỜI
+        Instant submittedAt = Instant.now();
+        Quiz quiz = attempt.getQuiz();
+        List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quiz.getId());
+
+        List<SubmitAnswerItemRequest> answers = (request != null && request.getAnswers() != null)
+            ? request.getAnswers() : Collections.emptyList();
+
+        Map<UUID, List<UUID>> studentAnswerMap = answers.stream()
+                .collect(Collectors.toMap(
+                    SubmitAnswerItemRequest::getQuestionId,
+                    req -> req.getSelectedAnswerIds() != null ? req.getSelectedAnswerIds() : Collections.emptyList(),
+                    (existing, replace) -> existing
+                ));
+        
+        BigDecimal totalScore = BigDecimal.ZERO;
+        BigDecimal maxScore = BigDecimal.ZERO;
+
+        for (QuizQuestion qq : quizQuestions) {
+            Question q = qq.getQuestion();
+            BigDecimal points = qq.getPoints() != null ? qq.getPoints() : BigDecimal.valueOf(1.00);
+            maxScore = maxScore.add(points);
+
+            List<UUID> selectedIds = studentAnswerMap.getOrDefault(q.getId(), Collections.emptyList());
+            List<UUID> correctIds = q.getAnswers().stream()
+                .filter(Answer::isCorrect)
+                .map(Answer::getId)
+                .toList();
+
+            boolean isCorrect = !selectedIds.isEmpty()
+                    && !correctIds.isEmpty() && new HashSet<>(selectedIds).equals(new HashSet<>(correctIds));
+            
+            BigDecimal scoreEarned = isCorrect ? points : BigDecimal.ZERO;
+            totalScore = totalScore.add(scoreEarned);
+
+            String selectedJson = "[]";
+            try {
+                selectedJson = objectMapper.writeValueAsString(selectedIds);
+            } catch (Exception ignored) {}
+
+            StudentAnswer studentAnswer = StudentAnswer.builder()
+                .attempt(attempt)
+                .question(q)
+                .selectedAnswerIds(selectedJson)
+                .isCorrect(isCorrect)
+                .scoreEarned(scoreEarned)
+                .build();
+            studentAnswerRepository.save(studentAnswer);
+        }
+
+        // 4. Tính điểm phần trăm và kết quả Đạt
+        BigDecimal scorePercent = maxScore.compareTo(BigDecimal.ZERO) > 0
+            ? totalScore.multiply(BigDecimal.valueOf(100)).divide(maxScore, 2, RoundingMode.HALF_UP)
+            : BigDecimal.ZERO;
+
+        boolean passed = scorePercent.compareTo(quiz.getPassingScorePercent()) >= 0;
+
+        // 5. Cập nhật Best Score
+        BigDecimal previousBest = quizAttemptRepository.findByQuizIdAndStudentIdOrderByAttemptNumberDesc(quiz.getId(), studentId)
+            .stream()
+            .filter(a -> (a.getStatus() == AttemptStatus.GRADED || a.getStatus() == AttemptStatus.TIMED_OUT) && !a.getId().equals(attempt.getId()))
+            .map(QuizAttempt::getScorePercent)
+            .filter(Objects::nonNull)
+            .max(BigDecimal::compareTo)
+            .orElse(BigDecimal.ZERO);
+        
+        BigDecimal bestScore = previousBest.max(scorePercent);
+        boolean isBestScoreUpdated = scorePercent.compareTo(previousBest) > 0;
+
+        // 6. Cập nhật trạng thái TIMED_OUT
+        attempt.setStatus(AttemptStatus.TIMED_OUT);
+        attempt.setSubmittedAt(submittedAt);
+        attempt.setTotalScore(totalScore);
+        attempt.setMaxScore(maxScore);
+        attempt.setScorePercent(scorePercent);
+        attempt.setPassed(passed);
+        quizAttemptRepository.saveAndFlush(attempt);
+
+        // 7. GHI TRANSACTIONAL OUTBOX (Đảm bảo tính nguyên tử: hỏng Outbox = Rollback toàn bộ giao dịch)
+        try {
+            Map<String, Object> eventPayload = new HashMap<>();
+            eventPayload.put("eventId", UUID.randomUUID().toString());
+            eventPayload.put("eventType", "QUIZ_SUBMITTED");
+            eventPayload.put("occurredAt", submittedAt.toString());
+            eventPayload.put("attemptId", attempt.getId().toString());
+            eventPayload.put("quizId", quiz.getId().toString());
+            eventPayload.put("studentId", studentId.toString());
+            eventPayload.put("courseId", quiz.getCourseId().toString());
+            eventPayload.put("scorePercent", scorePercent);
+            eventPayload.put("passed", passed);
+            eventPayload.put("status", AttemptStatus.TIMED_OUT.name());
+            eventPayload.put("attemptNumber", attempt.getAttemptNumber());
+
+            OutboxEvent outboxEvent = OutboxEvent.builder()
+                .aggregateType("QUIZ_ATTEMPT")
+                .aggregateId(attempt.getId())
+                .eventType("QUIZ_SUBMITTED")
+                .payload(objectMapper.writeValueAsString(eventPayload))
+                .status(OutboxStatus.PENDING)
+                .build();
+            outboxEventRepository.save(outboxEvent);
+        } catch (Exception e) {
+            log.error("Failed to persist transactional outbox event in auto-submit for attempt {}: {}", attempt.getId(), e.getMessage(), e);
+            throw new RuntimeException("Lỗi lưu trữ bản ghi sự kiện Outbox trong auto-submit: " + e.getMessage(), e);
+        }
+
+        return AutoSubmitQuizResponse.builder()
+                .attemptId(attempt.getId())
+                .quizId(quiz.getId())
+                .attemptNumber(attempt.getAttemptNumber())
+                .status(attempt.getStatus())
+                .totalScore(totalScore)
+                .maxScore(maxScore)
+                .scorePercent(scorePercent)
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .passed(passed)
+                .bestScore(bestScore)
+                .isBestScoreUpdated(isBestScoreUpdated)
+                .isAutoSubmitted(true)
+                .submittedAt(submittedAt)
+                .build();
+    }
+
+    private AutoSubmitQuizResponse buildAlreadyFinalizedAutoSubmitResponse(QuizAttempt attempt, UUID studentId) {
+        Quiz quiz = attempt.getQuiz();
+        BigDecimal bestScore = quizAttemptRepository.findByQuizIdAndStudentIdOrderByAttemptNumberDesc(quiz.getId(), studentId)
+            .stream()
+            .filter(a -> a.getStatus() == AttemptStatus.GRADED || a.getStatus() == AttemptStatus.TIMED_OUT)
+            .map(QuizAttempt::getScorePercent)
+            .filter(Objects::nonNull)
+            .max(BigDecimal::compareTo)
+            .orElse(attempt.getScorePercent() != null ? attempt.getScorePercent() : BigDecimal.ZERO);
+
+        return AutoSubmitQuizResponse.builder()
+                .attemptId(attempt.getId())
+                .quizId(quiz.getId())
+                .attemptNumber(attempt.getAttemptNumber())
+                .status(attempt.getStatus())
+                .totalScore(attempt.getTotalScore())
+                .maxScore(attempt.getMaxScore())
+                .scorePercent(attempt.getScorePercent())
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .passed(attempt.getPassed())
+                .bestScore(bestScore)
+                .isBestScoreUpdated(false)
+                .isAutoSubmitted(attempt.getStatus() == AttemptStatus.TIMED_OUT)
+                .submittedAt(attempt.getSubmittedAt())
                 .build();
     }
 }

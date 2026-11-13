@@ -16,6 +16,8 @@ import com.brainzone.assessment.dto.response.QuizOverviewResponse;
 import com.brainzone.assessment.dto.response.StartQuizResponse;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.request.SubmitQuizRequest;
+import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
+import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
@@ -74,6 +76,23 @@ public class StudentQuizController {
             ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
         log.info("Student {} submitting attempt {}", studentId, attemptId);
         SubmitQuizResponse response = quizService.submitQuiz(studentId, attemptId, request);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Tự động thu bài khi hết giờ
+     */
+    @PostMapping("/attempts/{attemptId}/auto-submit")
+    public ResponseEntity<AutoSubmitQuizResponse> autoSubmitQuiz(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @PathVariable UUID attemptId,
+            @RequestBody(required = false) AutoSubmitQuizRequest request
+    ) {
+        UUID studentId = (userIdHeader != null && !userIdHeader.isBlank())
+                ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
+
+        log.info("Auto-submitting attempt {} for student {}", attemptId, studentId);
+        AutoSubmitQuizResponse response = quizService.autoSubmitQuiz(studentId, attemptId, request);
         return ResponseEntity.ok(response);
     }
 }
