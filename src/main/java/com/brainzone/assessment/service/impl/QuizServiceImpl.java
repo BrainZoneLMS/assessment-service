@@ -1,6 +1,7 @@
 package com.brainzone.assessment.service.impl;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -9,6 +10,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,17 +21,24 @@ import org.springframework.transaction.annotation.Transactional;
 import com.brainzone.assessment.client.EnrollmentClient;
 import com.brainzone.assessment.dto.request.CreateQuizRequest;
 import com.brainzone.assessment.dto.request.QuestionAssignmentRequest;
+import com.brainzone.assessment.dto.request.SubmitAnswerItemRequest;
+import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.dto.response.ExamAnswerResponse;
 import com.brainzone.assessment.dto.response.ExamQuestionResponse;
 import com.brainzone.assessment.dto.response.PublishQuizResponse;
 import com.brainzone.assessment.dto.response.QuizOverviewResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.dto.response.StartQuizResponse;
+import com.brainzone.assessment.dto.response.QuestionReviewDetailResponse;
+import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
 import com.brainzone.assessment.entity.QuizAttempt;
 import com.brainzone.assessment.entity.QuizQuestion;
+import com.brainzone.assessment.entity.StudentAnswer;
+import com.brainzone.assessment.entity.OutboxEvent;
+import com.brainzone.assessment.enums.OutboxStatus;
 import com.brainzone.assessment.enums.QuizStatus;
 import com.brainzone.assessment.enums.AttemptStatus;
 import com.brainzone.assessment.exception.AssessmentErrorCode;
@@ -35,6 +47,8 @@ import com.brainzone.assessment.repository.QuestionRepository;
 import com.brainzone.assessment.repository.QuizQuestionRepository;
 import com.brainzone.assessment.repository.QuizRepository;
 import com.brainzone.assessment.repository.QuizAttemptRepository;
+import com.brainzone.assessment.repository.StudentAnswerRepository;
+import com.brainzone.assessment.repository.OutboxEventRepository;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
@@ -51,6 +65,8 @@ public class QuizServiceImpl implements QuizService {
     private final QuizAttemptRepository quizAttemptRepository;
     private final EnrollmentClient enrollmentClient;
     private final ObjectMapper objectMapper;
+    private final StudentAnswerRepository studentAnswerRepository;
+    private final OutboxEventRepository outboxEventRepository;
 
     @Override
     @Transactional
@@ -388,6 +404,194 @@ public class QuizServiceImpl implements QuizService {
                 .remainingSeconds(remainingSeconds)
                 .totalQuestions(renderedQuestions.size())
                 .questions(renderedQuestions)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public SubmitQuizResponse submitQuiz(UUID studentId, UUID attemptId, SubmitQuizRequest request) {
+        log.info("Submitting quiz attempt: studentId={}, attemptId={}", studentId, attemptId);
+
+        // 1. Tìm phiên làm bài thi
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+                .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.ATTEMPT_NOT_FOUND));
+
+        // Kiểm tra quyền sở hữu bài thi
+        if (!attempt.getStudentId().equals(studentId)) {
+            throw new AssessmentException(AssessmentErrorCode.FORBIDDEN_OPERATION);
+        }
+
+        // 2. Chống nộp đúp
+        if (attempt.getStatus() == AttemptStatus.GRADED) {
+            log.info("Attempt {} is already GRADED. Returning existing result.", attemptId);
+            return buildAlreadyGradedResponse(attempt);
+        }
+
+        // 3. Kiểm tra Grace Period 15s
+        Instant submittedAt = Instant.now();
+        if (submittedAt.isAfter(attempt.getExpiresAt().plusSeconds(15))) {
+            log.warn("Attempt {} expired! Submitted at {}, expired at +15s {}", attemptId, submittedAt, attempt.getExpiresAt().plusSeconds(15));
+            attempt.setStatus(AttemptStatus.TIMED_OUT);
+            quizAttemptRepository.save(attempt);
+            throw new AssessmentException(
+                AssessmentErrorCode.ATTEMPT_EXPIRED,
+                "Thời gian làm bài đã hết vượt quá Grace Period 15 giây."
+            );
+        }
+
+        // 4. THUẬT TOÁN CHẤM ĐIỂM TỨC THÌ ALL-OR-NOTHING
+        Quiz quiz = attempt.getQuiz();
+        List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quiz.getId());
+
+        // Gom danh sách đáp án học viên chọn theo questionId
+        Map<UUID, List<UUID>> studentAnswerMap = request.getAnswers().stream()
+                .collect(Collectors.toMap(
+                    SubmitAnswerItemRequest::getQuestionId,
+                    req -> req.getSelectedAnswerIds() != null ? req.getSelectedAnswerIds() : Collections.emptyList(),
+                    (existing, replace) -> existing
+                ));
+
+        BigDecimal totalScore = BigDecimal.ZERO;
+        BigDecimal maxScore = BigDecimal.ZERO;
+        List<QuestionReviewDetailResponse> reviewDetails = new ArrayList<>();
+
+        for (QuizQuestion qq : quizQuestions){
+            Question q = qq.getQuestion();
+            BigDecimal points = qq.getPoints() != null ? qq.getPoints() : BigDecimal.valueOf(1.00);
+            maxScore = maxScore.add(points);
+
+            List<UUID> selectedIds = studentAnswerMap.getOrDefault(q.getId(), Collections.emptyList());
+            List<UUID> correctIds = q.getAnswers().stream()
+                    .filter(Answer::isCorrect)
+                    .map(Answer::getId)
+                    .toList();
+            
+            boolean isCorrect = !correctIds.isEmpty() && new HashSet<>(selectedIds).equals(new HashSet<>(correctIds));
+
+            BigDecimal scoreEarned = isCorrect ? points : BigDecimal.ZERO;
+            totalScore = totalScore.add(scoreEarned);
+
+            // Lưu vết câu trả lời của học viên
+            String selectedJson = "[]";
+            try {
+                selectedJson = objectMapper.writeValueAsString(selectedIds);
+            } catch (Exception ignored) {}
+
+            StudentAnswer studentAnswer = StudentAnswer.builder()
+                .attempt(attempt)
+                .question(q)
+                .selectedAnswerIds(selectedJson)
+                .isCorrect(isCorrect)
+                .scoreEarned(scoreEarned)
+                .build();
+            
+            studentAnswerRepository.save(studentAnswer);
+
+            // Đóng gói chi tiết lời giải (sau khi nộp bài mới mở khóa)
+            reviewDetails.add(QuestionReviewDetailResponse.builder()
+                .questionId(q.getId())
+                .questionText(q.getQuestionText())
+                .questionType(q.getQuestionType())
+                .isCorrect(isCorrect)
+                .points(points)
+                .scoreEarned(scoreEarned)
+                .selectedAnswerIds(selectedIds)
+                .correctAnswerIds(correctIds)
+                .explanation(q.getExplanation())
+                .build());
+        }
+
+        // 5. Tính toán tỷ lệ % và kết quả Đạt/Chưa đạt
+        BigDecimal scorePercent = maxScore.compareTo(BigDecimal.ZERO) > 0
+            ? totalScore.multiply(BigDecimal.valueOf(100)).divide(maxScore, 2, RoundingMode.HALF_UP)
+            : BigDecimal.ZERO;
+
+        boolean passed = scorePercent.compareTo(quiz.getPassingScorePercent()) >= 0;
+
+        // 6. Bảo toàn Best Score
+        BigDecimal previousBest = quizAttemptRepository.findByQuizIdAndStudentIdOrderByAttemptNumberDesc(quiz.getId(), studentId)
+                    .stream()
+                    .filter(a -> a.getStatus() == AttemptStatus.GRADED && !a.getId().equals(attempt.getId()))
+                    .map(QuizAttempt::getScorePercent)
+                    .filter(Objects::nonNull)
+                    .max(BigDecimal::compareTo)
+                    .orElse(BigDecimal.ZERO);
+
+        BigDecimal bestScore = previousBest.max(scorePercent);
+        boolean isBestScoreUpdated = scorePercent.compareTo(previousBest) > 0;
+
+        // 7. Cập nhật trạng thái bản ghi QuizAttempt
+        attempt.setStatus(AttemptStatus.GRADED);
+        attempt.setSubmittedAt(submittedAt);
+        attempt.setTotalScore(totalScore);
+        attempt.setMaxScore(maxScore);
+        attempt.setScorePercent(scorePercent);
+        attempt.setPassed(passed);
+        quizAttemptRepository.saveAndFlush(attempt);
+
+        // 8. GHI BẢN GHI TRANSACTIONAL OUTBOX (Đảm bảo tính nguyên tử: lỗi Outbox = Rollback toàn bộ giao dịch)
+        try {
+            Map<String, Object> eventPayload = new HashMap<>();
+            eventPayload.put("eventId", UUID.randomUUID().toString());
+            eventPayload.put("eventType", "QUIZ_SUBMITTED");
+            eventPayload.put("occurredAt", submittedAt.toString());
+            eventPayload.put("attemptId", attempt.getId().toString());
+            eventPayload.put("quizId", quiz.getId().toString());
+            eventPayload.put("studentId", studentId.toString());
+            eventPayload.put("courseId", quiz.getCourseId().toString());
+            eventPayload.put("scorePercent", scorePercent);
+            eventPayload.put("passed", passed);
+            eventPayload.put("attemptNumber", attempt.getAttemptNumber());
+
+            OutboxEvent outboxEvent = OutboxEvent.builder()
+                .aggregateType("QUIZ_ATTEMPT")
+                .aggregateId(attempt.getId())
+                .eventType("QUIZ_SUBMITTED")
+                .payload(objectMapper.writeValueAsString(eventPayload))
+                .status(OutboxStatus.PENDING)
+                .build();
+            outboxEventRepository.save(outboxEvent);
+        } catch (Exception e) {
+            log.error("Failed to persist transactional outbox event for attempt {}: {}", attempt.getId(), e.getMessage(), e);
+            throw new RuntimeException("Lỗi lưu trữ bản ghi sự kiện Outbox: " + e.getMessage(), e);
+        }
+
+        return SubmitQuizResponse.builder()
+                .attemptId(attempt.getId())
+                .quizId(quiz.getId())
+                .attemptNumber(attempt.getAttemptNumber())
+                .status(attempt.getStatus())
+                .totalScore(totalScore)
+                .maxScore(maxScore)
+                .scorePercent(scorePercent)
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .passed(passed)
+                .bestScore(bestScore)
+                .isBestScoreUpdated(isBestScoreUpdated)
+                .submittedAt(submittedAt)
+                .reviewDetails(reviewDetails)
+                .build();
+    }
+
+    /**
+     * Trả về kết quả nếu phiên thi đã được chấm trước đó (Idempotent)
+     */
+    private SubmitQuizResponse buildAlreadyGradedResponse(QuizAttempt attempt) {
+        Quiz quiz = attempt.getQuiz();
+        return SubmitQuizResponse.builder()
+                .attemptId(attempt.getId())
+                .quizId(quiz.getId())
+                .attemptNumber(attempt.getAttemptNumber())
+                .status(attempt.getStatus())
+                .totalScore(attempt.getTotalScore())
+                .maxScore(attempt.getMaxScore())
+                .scorePercent(attempt.getScorePercent())
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .passed(attempt.getPassed())
+                .bestScore(attempt.getScorePercent())
+                .isBestScoreUpdated(false)
+                .submittedAt(attempt.getSubmittedAt())
+                .reviewDetails(Collections.emptyList())
                 .build();
     }
 }

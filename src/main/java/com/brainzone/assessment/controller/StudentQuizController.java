@@ -10,14 +10,17 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 
 import com.brainzone.assessment.dto.response.QuizOverviewResponse;
 import com.brainzone.assessment.dto.response.StartQuizResponse;
+import com.brainzone.assessment.dto.response.SubmitQuizResponse;
+import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-
+import jakarta.validation.Valid;
 @RestController
 @RequestMapping("/api/v1/quizzes")
 @RequiredArgsConstructor
@@ -55,6 +58,22 @@ public class StudentQuizController {
             ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
         log.info("Student {} starting quiz {}", studentId, id);
         StartQuizResponse response = quizService.startQuiz(studentId, id);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Học viên nộp bài thi - Chấm điểm tức thì & Ghi Transactional Outbox
+     */
+    @PostMapping("/attempts/{attemptId}/submit")
+    public ResponseEntity<SubmitQuizResponse> submitQuiz(
+        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+        @PathVariable UUID attemptId,
+        @Valid @RequestBody SubmitQuizRequest request
+    ) {
+        UUID studentId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
+        log.info("Student {} submitting attempt {}", studentId, attemptId);
+        SubmitQuizResponse response = quizService.submitQuiz(studentId, attemptId, request);
         return ResponseEntity.ok(response);
     }
 }
