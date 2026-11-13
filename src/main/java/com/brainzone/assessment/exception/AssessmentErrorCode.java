@@ -7,6 +7,7 @@ public enum AssessmentErrorCode {
     NOT_ENROLLED(HttpStatus.FORBIDDEN, "Not Enrolled", "Học viên chưa ghi danh khóa học chứa bài quiz này."),
     QUIZ_LOCKED(HttpStatus.FORBIDDEN, "Quiz Locked", "Bài thi bị khóa do học viên chưa hoàn thành bài trước theo lộ trình tuần tự."),
     FORBIDDEN_OPERATION(HttpStatus.FORBIDDEN, "Forbidden Operation", "Cố tình truy cập hoặc thao tác trên tài nguyên không thuộc quyền sở hữu."),
+    ATTEMPT_STILL_IN_PROGRESS(HttpStatus.FORBIDDEN, "Attempt Still In Progress", "Không thể xem đáp án và lời giải khi bài thi đang trong thời gian làm bài."),
 
     // 404 Not Found
     QUESTION_BANK_NOT_FOUND(HttpStatus.NOT_FOUND, "Question Bank Not Found", "Không tìm thấy ngân hàng câu hỏi trong hệ thống."),

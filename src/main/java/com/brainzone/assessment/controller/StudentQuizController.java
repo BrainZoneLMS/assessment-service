@@ -20,6 +20,7 @@ import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
 import com.brainzone.assessment.dto.response.QuizAttemptsHistoryResponse;
+import com.brainzone.assessment.dto.response.AttemptDetailResponse;
 import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.service.QuizService;
 
@@ -114,6 +115,21 @@ public class StudentQuizController {
 
         log.info("API 9: Student {} requesting attempt history for quiz {}", studentId, id);
         QuizAttemptsHistoryResponse response = quizService.getQuizAttemptsHistory(studentId, id, pageable);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Xem chi tiết kết quả và lời giải bài thi (sau khi đã nộp)
+     */
+    @GetMapping("/attempts/{attemptId}")
+    public ResponseEntity<AttemptDetailResponse> getAttemptDetail(
+        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+        @PathVariable UUID attemptId
+    ) {
+        UUID studentId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_STUDENT_ID;
+        log.info("API 10: Student {} requesting attempt details for attempt {}", studentId, attemptId);
+        AttemptDetailResponse response = quizService.getAttemptDetail(studentId, attemptId);
         return ResponseEntity.ok(response);
     }
 }

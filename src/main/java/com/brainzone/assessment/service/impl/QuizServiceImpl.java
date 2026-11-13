@@ -39,6 +39,7 @@ import com.brainzone.assessment.dto.response.QuizAttemptsHistoryResponse;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.response.AttemptHistoryItemResponse;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
+import com.brainzone.assessment.dto.response.AttemptDetailResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
@@ -839,6 +840,95 @@ public class QuizServiceImpl implements QuizService {
         return QuizAttemptsHistoryResponse.builder()
                 .data(data)
                 .pagination(pagination)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AttemptDetailResponse getAttemptDetail(UUID studentId, UUID attemptId) {
+        log.info("Fetching attempt review details: studentId={}, attemptId={}", studentId, attemptId);
+
+        // 1. Tìm thông tin phiên thi
+        QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.ATTEMPT_NOT_FOUND));
+
+        // 2. Kiểm tra quyền sở hữu
+        if (!attempt.getStudentId().equals(studentId)) {
+            throw new AssessmentException(AssessmentErrorCode.FORBIDDEN_OPERATION);
+        }
+
+        // 3. Chặn xem đáp án khi đang thi
+        if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
+            log.warn("Security Alert: Student {} attempted to view answers for in-progress attempt {}", studentId, attemptId);
+            throw new AssessmentException(
+                AssessmentErrorCode.ATTEMPT_STILL_IN_PROGRESS,
+                "Không thể xem đáp án và lời giải khi bài thi đang trong thời gian làm bài."
+            );
+        }
+
+        // 4. Lấy danh sách câu trả lời đã lưu của học viên
+        List<StudentAnswer> studentAnswers = studentAnswerRepository.findByAttemptId(attemptId);
+        Map<UUID, StudentAnswer> answerMap = studentAnswers.stream()
+            .collect(Collectors.toMap(
+                sa -> sa.getQuestion().getId(),
+                sa -> sa,
+                (existing, replace) -> existing
+            ));
+
+        // 5. Lấy cấu trúc đề thi và đối soát lời giải chi tiết
+        Quiz quiz = attempt.getQuiz();
+        List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quiz.getId());
+        List<QuestionReviewDetailResponse> reviewDetails = new ArrayList<>();
+
+        for (QuizQuestion qq : quizQuestions) {
+            Question q = qq.getQuestion();
+            StudentAnswer sa = answerMap.get(q.getId());
+
+            List<UUID> selectedIds = Collections.emptyList();
+            if (sa != null && sa.getSelectedAnswerIds() != null && !sa.getSelectedAnswerIds().isBlank()) {
+                try {
+                    selectedIds = objectMapper.readValue(
+                        sa.getSelectedAnswerIds(),
+                        objectMapper.getTypeFactory().constructCollectionType(List.class, UUID.class)
+                    );
+                } catch (Exception ignored) {}
+            }
+
+            List<UUID> correctIds = q.getAnswers().stream()
+                .filter(Answer::isCorrect)
+                .map(Answer::getId)
+                .toList();
+
+            boolean isCorrect = sa != null && Boolean.TRUE.equals(sa.getIsCorrect());
+            BigDecimal scoreEarned = sa != null && sa.getScoreEarned() != null ? sa.getScoreEarned() : BigDecimal.ZERO;
+            BigDecimal points = qq.getPoints() != null ? qq.getPoints() : BigDecimal.valueOf(1.00);
+
+            reviewDetails.add(QuestionReviewDetailResponse.builder()
+                .questionId(q.getId())
+                .questionText(q.getQuestionText())
+                .questionType(q.getQuestionType())
+                .isCorrect(isCorrect)
+                .points(points)
+                .scoreEarned(scoreEarned)
+                .selectedAnswerIds(selectedIds)
+                .correctAnswerIds(correctIds)
+                .explanation(q.getExplanation())
+                .build());
+        }
+
+        return AttemptDetailResponse.builder()
+                .attemptId(attempt.getId())
+                .quizId(quiz.getId())
+                .attemptNumber(attempt.getAttemptNumber())
+                .status(attempt.getStatus())
+                .totalScore(attempt.getTotalScore())
+                .maxScore(attempt.getMaxScore())
+                .scorePercent(attempt.getScorePercent())
+                .passingScorePercent(quiz.getPassingScorePercent())
+                .passed(attempt.getPassed())
+                .startedAt(attempt.getStartedAt())
+                .submittedAt(attempt.getSubmittedAt())
+                .reviewDetails(reviewDetails)
                 .build();
     }
 }
