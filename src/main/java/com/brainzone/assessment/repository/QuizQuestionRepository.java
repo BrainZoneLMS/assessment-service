@@ -12,4 +12,7 @@ import com.brainzone.assessment.entity.QuizQuestion;
 public interface QuizQuestionRepository extends JpaRepository<QuizQuestion, UUID> {
     List<QuizQuestion> findByQuizIdOrderByQuestionOrderAsc(UUID quizId);
     long countByQuizId(UUID quizId);
+
+    // Tìm các liên kết bài thi của một câu hỏi
+    List<QuizQuestion> findByQuestionId(UUID questionId);
 }

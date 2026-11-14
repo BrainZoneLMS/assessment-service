@@ -1,0 +1,46 @@
+info:
+  name: 16. Update Question
+  type: http
+  seq: 1
+
+http:
+  method: PUT
+  url: http://localhost:8084/api/v1/instructor/questions/09aeb09d-814b-4f78-b6c3-c06c84b863a2
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-User-Id
+      value: 22222222-2222-2222-2222-222222222222
+  body:
+    type: json
+    data: |-
+      {
+        "questionText": "[ĐÃ CẬP NHẬT] Giao thức nào sau đây truyền tải dữ liệu đồng bộ trong Microservices?",
+        "questionType": "SINGLE_CHOICE",
+        "defaultPoints": 2.00,
+        "explanation": "gRPC và REST là giao thức đồng bộ (Synchronous).",
+        "answers": [
+          {
+            "answerText": "gRPC over HTTP/2",
+            "isCorrect": true,
+            "displayOrder": 1
+          },
+          {
+            "answerText": "Apache Kafka Pub/Sub",
+            "isCorrect": false,
+            "displayOrder": 2
+          },
+          {
+            "answerText": "RabbitMQ Direct Exchange",
+            "isCorrect": false,
+            "displayOrder": 3
+          }
+        ]
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
