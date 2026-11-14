@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.LinkedHashMap;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,8 @@ import com.brainzone.assessment.dto.response.AttemptHistoryItemResponse;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
 import com.brainzone.assessment.dto.response.AttemptDetailResponse;
 import com.brainzone.assessment.dto.response.QuizSummaryResponse;
+import com.brainzone.assessment.dto.response.HardestQuestionMetric;
+import com.brainzone.assessment.dto.response.CourseAssessmentMetricsResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
@@ -958,5 +961,125 @@ public class QuizServiceImpl implements QuizService {
                 .totalQuestions(totalQuestions)
                 .maxScore(maxScore)
                 .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CourseAssessmentMetricsResponse getCourseAssessmentMetrics(UUID courseId) {
+        log.info("Calculating course assessment metrics for courseId={}", courseId);
+
+        // 1. Tìm toàn bộ các bài Quiz thuộc về khóa học
+        List<Quiz> quizzes = quizRepository.findByCourseId(courseId);
+        if (quizzes.isEmpty()) {
+            return CourseAssessmentMetricsResponse.builder()
+                    .courseId(courseId)
+                    .totalAttempts(0L)
+                    .totalPassed(0L)
+                    .passRatePercent(BigDecimal.ZERO)
+                    .averageScorePercent(BigDecimal.ZERO)
+                    .scoreDistribution(Map.of("0-49%", 0L, "50-69%", 0L, "70-89%", 0L, "90-100%", 0L))
+                    .hardestQuestions(Collections.emptyList())
+                    .build();
+        }
+        List<UUID> quizIds = quizzes.stream().map(Quiz::getId).toList();
+
+        // 2. Lấy toàn bộ các lượt thi đã kết thúc của các Quiz này
+        List<QuizAttempt> attempts = quizAttemptRepository.findByQuizIdInAndStatusIn(
+            quizIds,
+            List.of(AttemptStatus.GRADED, AttemptStatus.TIMED_OUT)
+        );
+
+        long totalAttempts = attempts.size();
+        if (totalAttempts == 0) {
+            return CourseAssessmentMetricsResponse.builder()
+                    .courseId(courseId)
+                    .totalAttempts(0L)
+                    .totalPassed(0L)
+                    .passRatePercent(BigDecimal.ZERO)
+                    .averageScorePercent(BigDecimal.ZERO)
+                    .scoreDistribution(Map.of("0-49%", 0L, "50-69%", 0L, "70-89%", 0L, "90-100%", 0L))
+                    .hardestQuestions(Collections.emptyList())
+                    .build();
+        }
+
+        // 3. Tính số lượt thi đạt và tỷ lệ vượt qua
+        long totalPassed = attempts.stream()
+                .filter(a -> Boolean.TRUE.equals(a.getPassed()))
+                .count();
+        
+        BigDecimal passRate = BigDecimal.valueOf(totalPassed)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(totalAttempts), 2, RoundingMode.HALF_UP);
+        
+        // 4. Tính điểm phần trăm trung bình toàn khóa
+        BigDecimal totalScorePercentSum = attempts.stream()
+                .map(QuizAttempt::getScorePercent)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal avgScore = totalScorePercentSum.divide(BigDecimal.valueOf(totalAttempts), 2, RoundingMode.HALF_UP);
+
+        // 5. Thống kê phổ điểm phân bố
+        long count0to49 = 0;
+        long count50to69 = 0;
+        long count70to89 = 0;
+        long count90to100 = 0;
+
+        for (QuizAttempt a : attempts) {
+            double score = a.getScorePercent() != null ? a.getScorePercent().doubleValue() : 0.0;
+            if (score < 50.0) {
+                count0to49++;
+            } else if (score < 70.0) {
+                count50to69++;
+            } else if (score < 90.0) {
+                count70to89++;
+            } else {
+                count90to100++;
+            }
+        }
+
+        Map<String, Long> scoreDistribution = new LinkedHashMap<>();
+        scoreDistribution.put("0-49%", count0to49);
+        scoreDistribution.put("50-69%", count50to69);
+        scoreDistribution.put("70-89%", count70to89);
+        scoreDistribution.put("90-100%", count90to100);
+
+        // 6. Phân tích các câu hỏi khó nhất (tỷ lệ trả lời sai cao nhất)
+        List<UUID> attemptIds = attempts.stream().map(QuizAttempt::getId).toList();
+        List<StudentAnswer> studentAnswers = studentAnswerRepository.findByAttemptIdIn(attemptIds);
+
+        Map<UUID, Long> totalPerQuestion = studentAnswers.stream()
+            .collect(Collectors.groupingBy(sa -> sa.getQuestion().getId(), Collectors.counting()));
+
+        Map<UUID, Long> incorrectPerQuestion = studentAnswers.stream()
+            .filter(sa -> !Boolean.TRUE.equals(sa.getIsCorrect()))
+            .collect(Collectors.groupingBy(sa -> sa.getQuestion().getId(), Collectors.counting()));
+
+        List<HardestQuestionMetric> hardestQuestions = totalPerQuestion.entrySet().stream()
+            .map(entry -> {
+                UUID qId = entry.getKey();
+                long total = entry.getValue();
+                long incorrect = incorrectPerQuestion.getOrDefault(qId, 0L);
+                BigDecimal incorrectRate = (total > 0)
+                    ? BigDecimal.valueOf(incorrect).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO;
+
+                return HardestQuestionMetric.builder()
+                    .questionId(qId)
+                    .incorrectRatePercent(incorrectRate)
+                    .build();
+            })
+            .sorted((a, b) -> b.getIncorrectRatePercent().compareTo(a.getIncorrectRatePercent()))
+            .limit(5)
+            .toList();
+
+        return CourseAssessmentMetricsResponse.builder()
+            .courseId(courseId)
+            .totalAttempts(totalAttempts)
+            .totalPassed(totalPassed)
+            .passRatePercent(passRate)
+            .averageScorePercent(avgScore)
+            .scoreDistribution(scoreDistribution)
+            .hardestQuestions(hardestQuestions)
+            .build();
     }
 }

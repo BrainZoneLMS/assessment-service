@@ -1,5 +1,6 @@
 package com.brainzone.assessment.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,5 +30,11 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, UUID> 
     // Lấy danh sách lượt thi của học viên có hỗ trợ phân trang
     Page <QuizAttempt> findByQuizIdAndStudentId(
         UUID quizId, UUID studentId, Pageable pageable
+    );
+
+    // Tìm toàn bộ lượt thi thuộc danh sách các bài quiz của khóa học và đã kết thúc
+    List<QuizAttempt> findByQuizIdInAndStatusIn(
+        List<UUID> quizIds,
+        Collection<AttemptStatus> statuses
     );
 }

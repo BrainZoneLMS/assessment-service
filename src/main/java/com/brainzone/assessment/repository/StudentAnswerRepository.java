@@ -11,4 +11,7 @@ import com.brainzone.assessment.entity.StudentAnswer;
 @Repository
 public interface StudentAnswerRepository extends JpaRepository<StudentAnswer, UUID> {
     List<StudentAnswer> findByAttemptId(UUID attemptId);
+
+    // Tìm các câu trả lời thuộc danh sách các lượt thi
+    List<StudentAnswer> findByAttemptIdIn(List<UUID> attemptIds);
 }

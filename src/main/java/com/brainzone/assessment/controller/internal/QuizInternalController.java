@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.brainzone.assessment.dto.response.QuizSummaryResponse;
+import com.brainzone.assessment.dto.response.CourseAssessmentMetricsResponse;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,18 @@ public class QuizInternalController {
     public ResponseEntity<QuizSummaryResponse> getQuizSummary(@PathVariable UUID id) {
         log.info("Internal request: fetching quiz summary for quizId={}", id);
         QuizSummaryResponse response = quizService.getQuizSummary(id);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Endpoint nội bộ phục vụ Course Service BFF thống kê số liệu khảo thí khóa học
+     */
+    @GetMapping("/metrics/course/{courseId}")
+    public ResponseEntity<CourseAssessmentMetricsResponse> getCourseAssessmentMetrics(
+            @PathVariable UUID courseId
+    ) {
+        log.info("Internal request: fetching assessment metrics for courseId={}", courseId);
+        var response = quizService.getCourseAssessmentMetrics(courseId);
         return ResponseEntity.ok(response);
     }
 }
