@@ -8,6 +8,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import com.brainzone.assessment.dto.request.CreateQuestionBankRequest;
 import com.brainzone.assessment.dto.response.QuestionBankResponse;
 import com.brainzone.assessment.dto.response.QuestionBankPageResponse;
+import com.brainzone.assessment.dto.response.QuestionBankDetailResponse;
 import com.brainzone.assessment.service.QuestionBankService;
 
 import jakarta.validation.Valid;
@@ -62,6 +64,23 @@ public class InstructorQuestionBankController {
                 ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
         log.info("Instructor {} fetching question banks with keyword='{}'", instructorId, keyword);
         QuestionBankPageResponse response = questionBankService.getQuestionBanks(instructorId, keyword, pageable);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Xem chi tiết ngân hàng câu hỏi kèm danh mục câu hỏi thuộc ngân hàng
+     */
+    @GetMapping("/{bankId}")
+    public ResponseEntity<QuestionBankDetailResponse> getQuestionBankDetail(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @PathVariable UUID bankId
+    ) {
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+                ? UUID.fromString(userIdHeader)
+                : DEFAULT_MOCK_INSTRUCTOR_ID;
+
+        log.info("Instructor {} fetching detail for question bank {}", instructorId, bankId);
+        QuestionBankDetailResponse response = questionBankService.getQuestionBankDetail(instructorId, bankId);
         return ResponseEntity.ok(response);
     }
 }

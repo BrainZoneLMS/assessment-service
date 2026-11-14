@@ -12,7 +12,13 @@ import com.brainzone.assessment.dto.request.CreateQuestionBankRequest;
 import com.brainzone.assessment.dto.response.QuestionBankResponse;
 import com.brainzone.assessment.dto.response.PaginationMetadata;
 import com.brainzone.assessment.dto.response.QuestionBankPageResponse;
+import com.brainzone.assessment.dto.response.AnswerResponse;
+import com.brainzone.assessment.dto.response.QuestionBankDetailResponse;
+import com.brainzone.assessment.dto.response.QuestionResponse;
+import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.QuestionBank;
+import com.brainzone.assessment.exception.AssessmentErrorCode;
+import com.brainzone.assessment.exception.AssessmentException;
 import com.brainzone.assessment.repository.QuestionBankRepository;
 import com.brainzone.assessment.repository.QuestionRepository;
 import com.brainzone.assessment.service.QuestionBankService;
@@ -84,5 +90,59 @@ public class QuestionBankServiceImpl implements QuestionBankService {
             .data(items)
             .pagination(pagination)
             .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QuestionBankDetailResponse getQuestionBankDetail(UUID instructorId, UUID bankId) {
+        log.info("Fetching question bank detail: instructorId={}, bankId={}", instructorId, bankId);
+
+        // 1. Kiểm tra ngân hàng tồn tại và chưa bị xóa mềm
+        QuestionBank bank = questionBankRepository.findByIdAndIsDeletedFalse(bankId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUESTION_BANK_NOT_FOUND));
+
+        // 2. Thẩm định quyền sở hữu tài nguyên
+        if (!bank.getInstructorId().equals(instructorId)) {
+            throw new AssessmentException(AssessmentErrorCode.FORBIDDEN_OPERATION);
+        }
+
+        // 3. Lấy danh sách câu hỏi còn hoạt động trong ngân hàng
+        List<Question> questions = questionRepository.findByBankIdAndIsDeletedFalse(bankId);
+
+        // 4. Ánh xạ danh sách câu hỏi kèm đáp án
+        List<QuestionResponse> questionResponses = questions.stream()
+                .map(q -> {
+                    List<AnswerResponse> answerResponses = q.getAnswers().stream()
+                            .map(a -> AnswerResponse.builder()
+                                    .id(a.getId())
+                                    .answerText(a.getAnswerText())
+                                    .isCorrect(a.isCorrect())
+                                    .displayOrder(a.getDisplayOrder())
+                                    .build())
+                            .toList();
+
+                    return QuestionResponse.builder()
+                            .id(q.getId())
+                            .bankId(bank.getId())
+                            .questionText(q.getQuestionText())
+                            .questionType(q.getQuestionType())
+                            .defaultPoints(q.getDefaultPoints())
+                            .explanation(q.getExplanation())
+                            .answers(answerResponses)
+                            .createdAt(q.getCreatedAt())
+                            .build();
+                })
+                .toList();
+
+        return QuestionBankDetailResponse.builder()
+                .id(bank.getId())
+                .instructorId(bank.getInstructorId())
+                .name(bank.getName())
+                .description(bank.getDescription())
+                .createdAt(bank.getCreatedAt())
+                .totalQuestions(questionResponses.size())
+                .questions(questionResponses)
+                .build();
+
     }
 }
