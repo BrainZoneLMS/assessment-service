@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.brainzone.assessment.dto.response.QuizSummaryResponse;
+import com.brainzone.assessment.dto.response.ChapterQuizzesResponse;
 import com.brainzone.assessment.dto.response.CourseAssessmentMetricsResponse;
 import com.brainzone.assessment.service.QuizService;
 
@@ -41,6 +42,16 @@ public class QuizInternalController {
     ) {
         log.info("Internal request: fetching assessment metrics for courseId={}", courseId);
         var response = quizService.getCourseAssessmentMetrics(courseId);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Endpoint nội bộ phục vụ Course Service OpenFeign lấy danh sách Quiz theo Chapter dựng đề cương
+     */
+    @GetMapping("/by-chapter/{chapterId}")
+    public ResponseEntity<ChapterQuizzesResponse> getQuizzesByChapter(@PathVariable UUID chapterId) {
+        log.info("Internal request: fetching quizzes for chapterId={}", chapterId);
+        ChapterQuizzesResponse response = quizService.getQuizzesByChapter(chapterId);
         return ResponseEntity.ok(response);
     }
 }

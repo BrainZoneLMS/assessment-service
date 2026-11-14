@@ -1,0 +1,15 @@
+info:
+  name: 13. Internal Quizzes by Chapter
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://localhost:8084/internal/quizzes/by-chapter/c1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

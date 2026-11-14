@@ -44,6 +44,7 @@ import com.brainzone.assessment.dto.response.AttemptDetailResponse;
 import com.brainzone.assessment.dto.response.QuizSummaryResponse;
 import com.brainzone.assessment.dto.response.HardestQuestionMetric;
 import com.brainzone.assessment.dto.response.CourseAssessmentMetricsResponse;
+import com.brainzone.assessment.dto.response.ChapterQuizzesResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
@@ -1080,6 +1081,41 @@ public class QuizServiceImpl implements QuizService {
             .averageScorePercent(avgScore)
             .scoreDistribution(scoreDistribution)
             .hardestQuestions(hardestQuestions)
+            .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ChapterQuizzesResponse getQuizzesByChapter(UUID chapterId) {
+        log.info("Internal OpenFeign call: fetching quizzes for chapterId={}", chapterId);
+
+        // 1. Tìm các bài quiz thuộc chapter
+        List<Quiz> quizzes = quizRepository.findByChapterId(chapterId);
+
+        // 2. Map sang danh sách tóm tắt QuizSummaryResponse
+        List<QuizSummaryResponse> quizSummaries = quizzes.stream()
+            .map(quiz -> {
+                List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quiz.getId());
+                int totalQuestions = quizQuestions.size();
+                BigDecimal maxScore = quizQuestions.stream()
+                    .map(q -> q.getPoints() != null ? q.getPoints() : BigDecimal.ZERO)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+                
+                return QuizSummaryResponse.builder()
+                    .quizId(quiz.getId())
+                    .title(quiz.getTitle())
+                    .status(quiz.getStatus())
+                    .durationMinutes(quiz.getDurationMinutes())
+                    .passingScorePercent(quiz.getPassingScorePercent())
+                    .totalQuestions(totalQuestions)
+                    .maxScore(maxScore)
+                    .build();
+            })
+            .toList();
+            
+        return ChapterQuizzesResponse.builder()
+            .chapterId(chapterId)
+            .quizzes(quizSummaries)
             .build();
     }
 }

@@ -15,6 +15,7 @@ import com.brainzone.assessment.dto.response.QuizAttemptsHistoryResponse;
 import com.brainzone.assessment.dto.response.AttemptDetailResponse;
 import com.brainzone.assessment.dto.response.QuizSummaryResponse;
 import com.brainzone.assessment.dto.response.CourseAssessmentMetricsResponse;
+import com.brainzone.assessment.dto.response.ChapterQuizzesResponse;
 import org.springframework.data.domain.Pageable;
 
 
@@ -40,4 +41,6 @@ public interface QuizService {
     QuizSummaryResponse getQuizSummary(UUID quizId);
 
     CourseAssessmentMetricsResponse getCourseAssessmentMetrics(UUID courseId);
+
+    ChapterQuizzesResponse getQuizzesByChapter(UUID chapterId);
 }
