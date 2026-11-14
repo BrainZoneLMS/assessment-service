@@ -16,4 +16,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
     // Tìm chi tiết câu hỏi theo ID và chưa bị xóa mềm
     Optional<Question> findByIdAndIsDeletedFalse(UUID id);
+
+    // Đếm số câu hỏi còn hoạt động trong ngân hàng
+    long countByBankIdAndIsDeletedFalse(UUID bankId);
 }

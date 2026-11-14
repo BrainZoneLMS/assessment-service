@@ -19,5 +19,6 @@ public class QuestionBankResponse {
     private UUID instructorId;                                                                                                                        
     private String name;                                                                                                                              
     private String description;                                                                                                                       
-    private Instant createdAt;                                                                                                                        
+    private Instant createdAt;
+    private Long totalQuestions;                                                                                                                        
 }
