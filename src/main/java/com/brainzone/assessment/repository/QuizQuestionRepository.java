@@ -15,4 +15,6 @@ public interface QuizQuestionRepository extends JpaRepository<QuizQuestion, UUID
 
     // Tìm các liên kết bài thi của một câu hỏi
     List<QuizQuestion> findByQuestionId(UUID questionId);
+
+    void deleteByQuizId(UUID quizId);
 }

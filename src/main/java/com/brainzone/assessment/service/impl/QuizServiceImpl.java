@@ -27,6 +27,7 @@ import com.brainzone.assessment.dto.request.QuestionAssignmentRequest;
 import com.brainzone.assessment.dto.request.SubmitAnswerItemRequest;
 import com.brainzone.assessment.dto.request.SubmitQuizRequest;
 import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
+import com.brainzone.assessment.dto.request.UpdateQuizRequest;
 import com.brainzone.assessment.dto.response.ExamAnswerResponse;
 import com.brainzone.assessment.dto.response.ExamQuestionResponse;
 import com.brainzone.assessment.dto.response.PaginationMetadata;
@@ -1179,5 +1180,78 @@ public class QuizServiceImpl implements QuizService {
             .createdAt(quiz.getCreatedAt())
             .questions(questionItems)
             .build();
+    }
+
+    @Override
+    @Transactional
+    public QuizResponse updateQuiz(UUID instructorId, UUID quizId, UpdateQuizRequest request) {
+        log.info("Instructor {} updating quiz: quizId={}", instructorId, quizId);
+
+        // 1. Tìm thông tin bài Quiz
+        Quiz quiz = quizRepository.findById(quizId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUIZ_NOT_FOUND));
+
+        // 2. Chặn sửa khi bài thi đã PUBLISHED
+        if (quiz.getStatus() == QuizStatus.PUBLISHED) {
+            log.warn("Cannot update quiz {} because it is already PUBLISHED", quizId);
+            throw new AssessmentException(AssessmentErrorCode.QUIZ_FROZEN);
+        }
+
+        // 3. Cập nhật các thông số cấu hình bài thi
+        quiz.setTitle(request.getTitle().trim());
+        quiz.setDescription(request.getDescription());
+        quiz.setDurationMinutes(request.getDurationMinutes());
+        quiz.setPassingScorePercent(request.getPassingScorePercent());
+        quiz.setMaxRetakes(request.getMaxRetakes());
+        Quiz savedQuiz = quizRepository.saveAndFlush(quiz);
+
+        // 4. Cập nhật danh sách câu hỏi gán trong đề
+        int totalQuestions = 0;
+        BigDecimal maxScore = BigDecimal.ZERO;
+
+        if (request.getQuestionAssignments() != null) {
+            // Xóa danh sách câu hỏi cũ của quiz này
+            quizQuestionRepository.deleteByQuizId(quizId);
+            quizQuestionRepository.flush();
+
+            // Gán danh sách câu hỏi mới
+            for (QuestionAssignmentRequest assignReq : request.getQuestionAssignments()) {
+                Question question = questionRepository.findByIdAndIsDeletedFalse(assignReq.getQuestionId())
+                    .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUESTION_NOT_FOUND));
+
+                QuizQuestion quizQuestion = QuizQuestion.builder()
+                    .quiz(savedQuiz)
+                    .question(question)
+                    .questionOrder(assignReq.getQuestionOrder() != null ? assignReq.getQuestionOrder() : (totalQuestions + 1))
+                    .points(assignReq.getPoints() != null ? assignReq.getPoints() : question.getDefaultPoints())
+                    .build();
+
+                quizQuestionRepository.save(quizQuestion);
+                totalQuestions++;
+                maxScore = maxScore.add(quizQuestion.getPoints());
+            }
+        } else {
+            // Nếu không gửi danh sách mới thì giữ nguyên số lượng và tính lại maxScore
+            List<QuizQuestion> currentQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quizId);
+            totalQuestions = currentQuestions.size();
+            maxScore = currentQuestions.stream()
+                .map(q -> q.getPoints() != null ? q.getPoints() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+
+        return QuizResponse.builder()
+                .id(savedQuiz.getId())
+                .courseId(savedQuiz.getCourseId())
+                .chapterId(savedQuiz.getChapterId())
+                .title(savedQuiz.getTitle())
+                .description(savedQuiz.getDescription())
+                .durationMinutes(savedQuiz.getDurationMinutes())
+                .passingScorePercent(savedQuiz.getPassingScorePercent())
+                .maxRetakes(savedQuiz.getMaxRetakes())
+                .status(savedQuiz.getStatus())
+                .totalQuestions(totalQuestions)
+                .maxScore(maxScore)
+                .createdAt(savedQuiz.getCreatedAt())
+                .build();
     }
 }

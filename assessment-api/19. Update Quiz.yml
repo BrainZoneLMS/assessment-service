@@ -1,0 +1,37 @@
+info:
+  name: 19. Update Quiz
+  type: http
+  seq: 1
+
+http:
+  method: PUT
+  url: http://localhost:8084/api/v1/instructor/quizzes/e316d519-335a-4b9d-b6ba-e013eb682e5e
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-User-Id
+      value: 22222222-2222-2222-2222-222222222222
+  body:
+    type: json
+    data: |-
+      {
+        "title": "[ĐÃ SỬA DRAFT] Bài thi thử thách Kiến trúc Microservices",
+        "description": "Cập nhật cấu hình đề thi thử trước khi phát hành chính thức",
+        "durationMinutes": 20,
+        "passingScorePercent": 75.00,
+        "maxRetakes": 5,
+        "questionAssignments": [
+          {
+            "questionId": "f26a576c-8ebe-4c77-95cc-cd83d648b9ae",
+            "questionOrder": 1,
+            "points": 10.00
+          }
+        ]
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -8,6 +8,7 @@ import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.dto.response.QuizOverviewResponse;
 import com.brainzone.assessment.dto.response.StartQuizResponse;
 import com.brainzone.assessment.dto.request.SubmitQuizRequest;
+import com.brainzone.assessment.dto.request.UpdateQuizRequest;
 import com.brainzone.assessment.dto.response.SubmitQuizResponse;
 import com.brainzone.assessment.dto.request.AutoSubmitQuizRequest;
 import com.brainzone.assessment.dto.response.AutoSubmitQuizResponse;
@@ -46,4 +47,6 @@ public interface QuizService {
     ChapterQuizzesResponse getQuizzesByChapter(UUID chapterId);
 
     InstructorQuizDetailResponse getInstructorQuizDetail(UUID instructorId, UUID quizId);
+
+    QuizResponse updateQuiz(UUID instructorId, UUID quizId, UpdateQuizRequest request);
 }

@@ -11,8 +11,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.PutMapping;
 
 import com.brainzone.assessment.dto.request.CreateQuizRequest;
+import com.brainzone.assessment.dto.request.UpdateQuizRequest;
 import com.brainzone.assessment.dto.response.InstructorQuizDetailResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.service.QuizService;
@@ -73,6 +75,23 @@ public class InstructorQuizController {
 
         log.info("Instructor {} fetching quiz detail for quiz {}", instructorId, id);
         InstructorQuizDetailResponse response = quizService.getInstructorQuizDetail(instructorId, id);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Cập nhật thông số bài quiz khi chưa đóng băng (DRAFT)
+     */
+    @PutMapping("/{id}")
+    public ResponseEntity<QuizResponse> updateQuiz(
+        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+        @PathVariable UUID id,
+        @Valid @RequestBody UpdateQuizRequest request
+    ){
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+        
+        log.info("Instructor {} updating quiz {}", instructorId, id);
+        QuizResponse response = quizService.updateQuiz(instructorId, id, request);
         return ResponseEntity.ok(response);
     }
 }
