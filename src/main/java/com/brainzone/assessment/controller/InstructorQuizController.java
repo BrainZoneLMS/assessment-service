@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.brainzone.assessment.dto.request.CreateQuizRequest;
+import com.brainzone.assessment.dto.response.InstructorQuizDetailResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.service.QuizService;
 
@@ -55,6 +57,22 @@ public class InstructorQuizController {
                 : DEFAULT_MOCK_INSTRUCTOR_ID;
         log.info("Instructor {} publishing quiz {}", instructorId, id);
         PublishQuizResponse response = quizService.publishQuiz(instructorId, id);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Xem chi tiết cấu hình và danh sách câu hỏi gán trong bài quiz
+     */
+    @GetMapping("/{id}")
+    public ResponseEntity<InstructorQuizDetailResponse> getInstructorQuizDetail(
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @PathVariable UUID id
+    ) {
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+
+        log.info("Instructor {} fetching quiz detail for quiz {}", instructorId, id);
+        InstructorQuizDetailResponse response = quizService.getInstructorQuizDetail(instructorId, id);
         return ResponseEntity.ok(response);
     }
 }

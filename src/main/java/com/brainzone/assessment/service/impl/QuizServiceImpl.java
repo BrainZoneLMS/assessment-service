@@ -45,6 +45,9 @@ import com.brainzone.assessment.dto.response.QuizSummaryResponse;
 import com.brainzone.assessment.dto.response.HardestQuestionMetric;
 import com.brainzone.assessment.dto.response.CourseAssessmentMetricsResponse;
 import com.brainzone.assessment.dto.response.ChapterQuizzesResponse;
+import com.brainzone.assessment.dto.response.InstructorQuizDetailResponse;
+import com.brainzone.assessment.dto.response.InstructorQuizQuestionItemResponse;
+import com.brainzone.assessment.dto.response.AnswerResponse;
 import com.brainzone.assessment.entity.Answer;
 import com.brainzone.assessment.entity.Question;
 import com.brainzone.assessment.entity.Quiz;
@@ -1116,6 +1119,65 @@ public class QuizServiceImpl implements QuizService {
         return ChapterQuizzesResponse.builder()
             .chapterId(chapterId)
             .quizzes(quizSummaries)
+            .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public InstructorQuizDetailResponse getInstructorQuizDetail(UUID instructorId, UUID quizId) {
+        log.info("Instructor {} fetching quiz detail: quizId={}", instructorId, quizId);
+
+        // 1. Tìm thông tin bài Quiz
+        Quiz quiz = quizRepository.findById(quizId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUIZ_NOT_FOUND));
+
+        // 2. Lấy danh sách câu hỏi gán trong đề thi theo thứ tự questionOrder
+        List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quizId);
+        int totalQuestions = quizQuestions.size();
+        BigDecimal maxScore = quizQuestions.stream()
+            .map(q -> q.getPoints() != null ? q.getPoints() : BigDecimal.ZERO)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        // 3. Ánh xạ danh sách câu hỏi kèm đáp án
+        List<InstructorQuizQuestionItemResponse> questionItems = quizQuestions.stream()
+            .map(qq -> {
+                Question q = qq.getQuestion();
+                List<AnswerResponse> answerResponses = q.getAnswers().stream()
+                    .map(a -> AnswerResponse.builder()
+                        .id(a.getId())
+                        .answerText(a.getAnswerText())
+                        .isCorrect(a.isCorrect())
+                        .displayOrder(a.getDisplayOrder())
+                        .build())
+                    .toList();
+
+                    return InstructorQuizQuestionItemResponse.builder()
+                        .id(qq.getId())
+                        .questionId(q.getId())
+                        .questionText(q.getQuestionText())
+                        .questionType(q.getQuestionType())
+                        .questionOrder(qq.getQuestionOrder())
+                        .points(qq.getPoints())
+                        .explanation(q.getExplanation())
+                        .answers(answerResponses)
+                        .build();
+                })
+                .toList();
+
+        return InstructorQuizDetailResponse.builder()
+            .id(quiz.getId())
+            .courseId(quiz.getCourseId())
+            .chapterId(quiz.getChapterId())
+            .title(quiz.getTitle())
+            .description(quiz.getDescription())
+            .durationMinutes(quiz.getDurationMinutes())
+            .passingScorePercent(quiz.getPassingScorePercent())
+            .maxRetakes(quiz.getMaxRetakes())
+            .status(quiz.getStatus())
+            .totalQuestions(totalQuestions)
+            .maxScore(maxScore)
+            .createdAt(quiz.getCreatedAt())
+            .questions(questionItems)
             .build();
     }
 }
