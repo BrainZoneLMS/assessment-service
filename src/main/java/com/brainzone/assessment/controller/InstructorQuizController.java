@@ -17,6 +17,7 @@ import com.brainzone.assessment.dto.request.CreateQuizRequest;
 import com.brainzone.assessment.dto.request.UpdateQuizRequest;
 import com.brainzone.assessment.dto.response.InstructorQuizDetailResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
+import com.brainzone.assessment.dto.response.QuizAnalyticsResponse;
 import com.brainzone.assessment.service.QuizService;
 
 import jakarta.validation.Valid;
@@ -92,6 +93,22 @@ public class InstructorQuizController {
         
         log.info("Instructor {} updating quiz {}", instructorId, id);
         QuizResponse response = quizService.updateQuiz(instructorId, id, request);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Xem báo cáo phổ điểm, tỷ lệ đạt và phân tích câu hỏi khó của một bài quiz
+     */
+    @GetMapping("/{id}/analytics")
+    public ResponseEntity<QuizAnalyticsResponse> getQuizAnalytics(
+        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+        @PathVariable UUID id
+    ) {
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+
+        log.info("Instructor {} fetching analytics for quiz {}", instructorId, id);
+        QuizAnalyticsResponse response = quizService.getQuizAnalytics(instructorId, id);
         return ResponseEntity.ok(response);
     }
 }

@@ -1,0 +1,15 @@
+info:
+  name: 20. Get Quiz Analytics
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: http://localhost:8084/api/v1/instructor/quizzes/d8a8ad20-42ab-4b2e-b49b-32245838afb4/analytics
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
