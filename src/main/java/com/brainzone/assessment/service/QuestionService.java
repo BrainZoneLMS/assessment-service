@@ -10,4 +10,6 @@ public interface QuestionService {
     QuestionResponse createQuestion(UUID instructorId, CreateQuestionRequest request);
 
     QuestionResponse updateQuestion(UUID instructorId, UUID questionId, UpdateQuestionRequest request);
+
+    void deleteQuestion(UUID instructorId, UUID questionId);
 }

@@ -188,4 +188,34 @@ public class QuestionServiceImpl implements QuestionService {
                 .createdAt(savedQuestion.getCreatedAt())
                 .build();
     }
+
+    @Override
+    @Transactional
+    public void deleteQuestion(UUID instructorId, UUID questionId) {
+        log.info("Soft-deleting question: instructorId={}, questionId={}", instructorId, questionId);
+
+        // 1. Kiểm tra câu hỏi có tồn tại và chưa bị xóa mềm
+        Question question = questionRepository.findByIdAndIsDeletedFalse(questionId)
+            .orElseThrow(() -> new AssessmentException(AssessmentErrorCode.QUESTION_NOT_FOUND));
+
+        // 2. Thẩm định quyền sở hữu (Chỉ chủ ngân hàng mới được xóa)
+        if (!question.getBank().getInstructorId().equals(instructorId)) {
+            throw new AssessmentException(AssessmentErrorCode.FORBIDDEN_OPERATION);
+        }
+
+        // 3. Chặn xóa nếu câu hỏi đang nằm trong Quiz đã PUBLISHED
+        List<QuizQuestion> linkedQuizzes = quizQuestionRepository.findByQuestionId(questionId);
+        boolean isLinkedToPublishedQuiz = linkedQuizzes.stream()
+            .anyMatch(qq -> qq.getQuiz().getStatus() == QuizStatus.PUBLISHED);
+
+        if (isLinkedToPublishedQuiz) {
+            log.warn("Cannot delete question {} because it belongs to a PUBLISHED quiz", questionId);
+            throw new AssessmentException(AssessmentErrorCode.QUIZ_FROZEN);
+        }
+
+        // 4. Thực hiện xóa mềm
+        question.setDeleted(true);
+        questionRepository.saveAndFlush(question);
+        log.info("Question {} soft deleted successfully", questionId);
+    }
 }

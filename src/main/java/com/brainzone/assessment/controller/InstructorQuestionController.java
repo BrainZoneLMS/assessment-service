@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -60,5 +61,21 @@ public class InstructorQuestionController {
         log.info("Instructor {} updating question {}", instructorId, id);
         QuestionResponse response = questionService.updateQuestion(instructorId, id, request);
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Xóa mềm câu hỏi khỏi ngân hàng câu hỏi
+     */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> deleteQuestion(
+        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+        @PathVariable UUID id
+    ) {
+        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
+            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+
+        log.info("API 17: Instructor {} deleting question {}", instructorId, id);
+        questionService.deleteQuestion(instructorId, id);
+        return ResponseEntity.noContent().build();
     }
 }
