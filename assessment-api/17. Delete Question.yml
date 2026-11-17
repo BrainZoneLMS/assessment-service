@@ -1,0 +1,18 @@
+info:
+  name: 17. Delete Question
+  type: http
+  seq: 1
+
+http:
+  method: DELETE
+  url: http://localhost:8084/api/v1/instructor/questions/09aeb09d-814b-4f78-b6c3-c06c84b863a2
+  headers:
+    - name: X-User-Id
+      value: 22222222-2222-2222-2222-222222222222
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
