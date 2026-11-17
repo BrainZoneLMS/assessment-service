@@ -1,0 +1,222 @@
+// ============================================================================
+// ASSESSMENT SERVICE (DES-SRV-05) — assessment_db
+// PostgreSQL 16 | Port 8084 | 8 Bảng | Anti-Cheat Shuffling | Auto-Submit | Outbox (ADR-002)
+// ============================================================================
+
+Project assessment_service {
+  database_type: 'PostgreSQL'
+  Note: '''
+    # Assessment Service Database (assessment_db)
+    Quản lý ngân hàng câu hỏi trắc nghiệm của giảng viên, cấu hình đề thi Quiz,
+    động cơ khảo thí, đếm ngược Server-Authoritative, chấm điểm tự động tức thì,
+    bảo lưu Best Score và bảo mật tuyệt đối đáp án đúng (Zero Data Leakage).
+  '''
+}
+
+// ----------------------------------------------------------------------------
+// 1. NGÂN HÀNG CÂU HỎI TRẮC NGHIỆM
+// ----------------------------------------------------------------------------
+Table question_banks {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  instructor_id uuid [not null, note: 'Logical FK -> auth_db.users (Giảng viên sở hữu)']
+  name varchar(255) [not null, note: 'Tên ngân hàng câu hỏi']
+  description text [note: 'Mô tả ngân hàng']
+  is_deleted boolean [not null, default: false, note: 'Cờ xóa mềm (Soft delete)']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    instructor_id [name: 'idx_question_banks_instructor']
+  }
+
+  Note: 'Ngân hàng câu hỏi trắc nghiệm của Giảng viên (UC-INS-05)'
+}
+
+// ----------------------------------------------------------------------------
+// 2. CÂU HỎI TRẮC NGHIỆM ĐA ĐỊNH DẠNG
+// ----------------------------------------------------------------------------
+Table questions {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  bank_id uuid [not null, note: 'Khóa ngoại tham chiếu question_banks.id']
+  question_text text [not null, note: 'Nội dung câu hỏi (Markdown format)']
+  question_type varchar(20) [not null, note: 'CHECK: SINGLE_CHOICE, MULTIPLE_CHOICE, TRUE_FALSE']
+  explanation text [note: 'Giải thích đáp án chi tiết (chỉ trả về sau khi nộp bài)']
+  default_points numeric(5,2) [not null, default: 1.00, note: 'Điểm mặc định (> 0.00)']
+  is_deleted boolean [not null, default: false, note: 'Cờ xóa mềm (Soft delete)']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    bank_id [name: 'idx_questions_bank_id']
+  }
+
+  Note: 'Nội dung câu hỏi trắc nghiệm đa định dạng'
+}
+
+Ref: questions.bank_id > question_banks.id [delete: cascade]
+
+// ----------------------------------------------------------------------------
+// 3. PHƯƠNG ÁN TRẢ LỜI (Zero Data Leakage)
+// ----------------------------------------------------------------------------
+Table answers {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  question_id uuid [not null, note: 'Khóa ngoại tham chiếu questions.id']
+  answer_text text [not null, note: 'Nội dung phương án trả lời']
+  is_correct boolean [not null, default: false, note: 'Bảo mật tuyệt đối: ẩn hoàn toàn ở DTO khi đang thi (BR-QUIZ-07)']
+  display_order int [not null, default: 0, note: 'Thứ tự hiển thị gốc (sẽ bị xáo trộn bởi Fisher-Yates)']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    question_id [name: 'idx_answers_question_id']
+  }
+
+  Note: 'Phương án trả lời (Zero Data Leakage Security)'
+}
+
+Ref: answers.question_id > questions.id [delete: cascade]
+
+// ----------------------------------------------------------------------------
+// 4. CẤU HÌNH BÀI THI QUIZ THEO CHƯƠNG
+// ----------------------------------------------------------------------------
+Table quizzes {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  course_id uuid [not null, note: 'Logical FK -> course_db.courses']
+  chapter_id uuid [not null, note: 'Logical FK -> course_db.chapters']
+  title varchar(255) [not null, note: 'Tiêu đề bài kiểm tra trắc nghiệm']
+  description text [note: 'Hướng dẫn hoặc lưu ý trước khi làm bài']
+  duration_minutes int [not null, default: 15, note: 'Thời gian làm bài tính bằng phút (> 0)']
+  passing_score_percent numeric(5,2) [not null, default: 70.00, note: 'Ngưỡng điểm đạt chuẩn (Mặc định >= 70.00%)']
+  max_retakes int [not null, default: 3, note: 'Số lượt làm lại tối đa (0 = không giới hạn)']
+  status varchar(20) [not null, default: 'DRAFT', note: 'CHECK: DRAFT, PUBLISHED, ARCHIVED']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (course_id, chapter_id) [name: 'idx_quizzes_course_chapter']
+    chapter_id [name: 'idx_quizzes_chapter_id']
+  }
+
+  Note: 'Cấu hình đề thi trắc nghiệm theo chương mục (UC-INS-06)'
+}
+
+// ----------------------------------------------------------------------------
+// 5. CẤU TRÚC ĐỀ THI & TRỌNG SỐ ĐIỂM
+// ----------------------------------------------------------------------------
+Table quiz_questions {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  quiz_id uuid [not null, note: 'Khóa ngoại tham chiếu quizzes.id']
+  question_id uuid [not null, note: 'Khóa ngoại tham chiếu questions.id (ON DELETE RESTRICT)']
+  question_order int [not null, default: 1, note: 'Thứ tự câu hỏi trong đề gốc']
+  points numeric(5,2) [not null, default: 1.00, note: 'Trọng số điểm của câu hỏi này (> 0.00)']
+
+  indexes {
+    (quiz_id, question_id) [unique, name: 'idx_quiz_questions_quiz_question_unique']
+    quiz_id [name: 'idx_quiz_questions_quiz']
+    question_id [name: 'idx_quiz_questions_question_id']
+  }
+
+  Note: 'Bảng liên kết cấu trúc đề thi & trọng số điểm (Chặn xóa câu hỏi khi đang dùng)'
+}
+
+Ref: quiz_questions.quiz_id > quizzes.id [delete: cascade]
+Ref: quiz_questions.question_id > questions.id [delete: restrict]
+
+// ----------------------------------------------------------------------------
+// 6. PHIÊN LÀM BÀI (Server-Authoritative Countdown & Attempt Snapshot)
+// ----------------------------------------------------------------------------
+Table quiz_attempts {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  quiz_id uuid [not null, note: 'Khóa ngoại tham chiếu quizzes.id']
+  student_id uuid [not null, note: 'Logical FK -> auth_db.users (Học viên làm bài)']
+  attempt_number int [not null, default: 1, note: 'Lượt thi thứ N (>= 1)']
+  status varchar(20) [not null, default: 'IN_PROGRESS', note: 'CHECK: IN_PROGRESS, SUBMITTED, TIMED_OUT, GRADED']
+  shuffled_question_ids jsonb [note: 'Mảng UUID thứ tự câu hỏi đã xáo trộn Fisher-Yates cố định cho phiên (BR-QUIZ-04)']
+  version int [not null, default: 0, note: 'Optimistic Locking @Version chống xung đột đồng thời']
+  started_at timestamptz [not null, default: `CURRENT_TIMESTAMP`, note: 'Thời điểm bắt đầu tính giờ']
+  expires_at timestamptz [not null, note: 'Thời điểm khóa cứng hết giờ do server ấn định (BR-QUIZ-01)']
+  submitted_at timestamptz [note: 'Thời điểm nộp bài hoặc bị server thu bài']
+  total_score numeric(5,2) [note: 'Điểm đạt được sau khi chấm']
+  max_score numeric(5,2) [note: 'Tổng điểm tối đa của đề thi']
+  score_percent numeric(5,2) [note: 'Tỷ lệ % điểm đạt']
+  passed boolean [note: 'Đạt chuẩn hoàn thành >= 70% (BR-QUIZ-02)']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  updated_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+
+  indexes {
+    (student_id, quiz_id) [name: 'idx_quiz_attempts_student_quiz']
+    (student_id, quiz_id, score_percent) [name: 'idx_quiz_attempts_student_best']
+    expires_at [name: 'idx_quiz_attempts_timeout_sweeper']
+  }
+
+  Note: 'Phiên làm bài & Đếm ngược Server-Authoritative (UC-STU-07..08)'
+}
+
+Ref: quiz_attempts.quiz_id > quizzes.id [delete: cascade]
+
+// ----------------------------------------------------------------------------
+// 7. CHI TIẾT ĐÁP ÁN & ĐIỂM SỐ TỪNG CÂU
+// ----------------------------------------------------------------------------
+Table student_answers {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  attempt_id uuid [not null, note: 'Khóa ngoại tham chiếu quiz_attempts.id']
+  question_id uuid [not null, note: 'Khóa ngoại tham chiếu questions.id']
+  selected_answer_ids jsonb [not null, default: '[]', note: 'Mảng UUID các phương án học viên đã chọn']
+  is_correct boolean [note: 'NULL khi đang thi (Bảo mật Zero Data Leakage), true/false sau khi nộp']
+  score_earned numeric(5,2) [note: 'Điểm đạt được của câu hỏi sau chấm']
+  answered_at timestamptz [not null, default: `CURRENT_TIMESTAMP`, note: 'Thời điểm lưu đáp án']
+
+  indexes {
+    (attempt_id, question_id) [unique, name: 'idx_student_answers_attempt_question_unique']
+    attempt_id [name: 'idx_student_answers_attempt']
+    (question_id, is_correct) [name: 'idx_student_answers_analytics']
+  }
+
+  Note: 'Chi tiết phương án chọn & Điểm số từng câu của học viên'
+}
+
+Ref: student_answers.attempt_id > quiz_attempts.id [delete: cascade]
+Ref: student_answers.question_id > questions.id [delete: restrict]
+
+// ----------------------------------------------------------------------------
+// 8. TRANSACTIONAL OUTBOX (ADR-002)
+// ----------------------------------------------------------------------------
+Table outbox_events {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Khóa chính UUID']
+  aggregate_type varchar(50) [not null, default: 'QUIZ_ATTEMPT', note: 'QUIZ_ATTEMPT']
+  aggregate_id uuid [not null, note: 'attempt_id phát sinh sự kiện']
+  event_type varchar(100) [not null, default: 'QUIZ_SUBMITTED', note: 'QUIZ_SUBMITTED (RabbitMQ)']
+  payload jsonb [not null, note: 'Message Envelope chuẩn 7 trường per ADR-001']
+  status varchar(20) [not null, default: 'PENDING', note: 'PENDING, PROCESSING, SENT, FAILED']
+  retry_count int [not null, default: 0, note: 'Số lần thử lại xuất bản RabbitMQ chống Poison Message']
+  last_error text [note: 'Chi tiết lỗi ngoại lệ gửi gần nhất']
+  created_at timestamptz [not null, default: `CURRENT_TIMESTAMP`]
+  processed_at timestamptz [note: 'Thời điểm publish thành công sang RabbitMQ']
+
+  indexes {
+    (status, created_at) [name: 'idx_outbox_events_status_created']
+  }
+
+  Note: 'Transactional Outbox Pattern cho sự kiện nộp bài thi (ADR-002)'
+}
+
+// Nhóm phân vùng hiển thị màu sắc trên dbdiagram
+TableGroup question_bank_authoring {
+  question_banks
+  questions
+  answers
+}
+
+TableGroup quiz_configuration {
+  quizzes
+  quiz_questions
+}
+
+TableGroup exam_engine_scoring {
+  quiz_attempts
+  student_answers
+}
+
+TableGroup outbox_infrastructure {
+  outbox_events
+}
