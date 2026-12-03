@@ -22,6 +22,14 @@
 		<lombok.version>1.18.38</lombok.version> <!-- KHÓA CHUẨN LOMBOK CHO JAVA 21 -->
 	</properties>
 
+	<repositories>
+		<repository>
+			<id>github</id>
+			<name>GitHub Packages</name>
+			<url>https://maven.pkg.github.com/BrainZoneLMS/lms-common</url>
+		</repository>
+	</repositories>
+
 	<dependencies>
 		<!-- 1. Web, Validation & Actuator -->
 		<dependency>
