@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -37,6 +38,7 @@ public class AssessmentDistributedLockService {
     private final RedisScript<Long> releaseScript = new DefaultRedisScript<>(RELEASE_LOCK_LUA, Long.class);
     private final StringRedisTemplate redisTemplate;
 
+    @Autowired
     public AssessmentDistributedLockService(ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         this.redisTemplate = redisTemplateProvider != null ? redisTemplateProvider.getIfAvailable() : null;
     }
