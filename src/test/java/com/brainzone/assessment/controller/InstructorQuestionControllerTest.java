@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -54,7 +55,7 @@ class InstructorQuestionControllerTest {
         instructorId = UUID.randomUUID();
         UserContextHolder.setContext(UserContext.builder()
                 .userId(instructorId.toString())
-                .roles(List.of("ROLE_INSTRUCTOR"))
+                .roles(Set.of("ROLE_INSTRUCTOR"))
                 .build());
     }
 
