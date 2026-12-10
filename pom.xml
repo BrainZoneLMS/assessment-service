@@ -22,6 +22,14 @@
 		<lombok.version>1.18.38</lombok.version> <!-- KHÓA CHUẨN LOMBOK CHO JAVA 21 -->
 	</properties>
 
+	<repositories>
+		<repository>
+			<id>github</id>
+			<name>GitHub Packages</name>
+			<url>https://maven.pkg.github.com/BrainZoneLMS/lms-common</url>
+		</repository>
+	</repositories>
+
 	<dependencies>
 		<!-- 1. Web, Validation & Actuator -->
 		<dependency>
@@ -56,10 +64,18 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
 
-		<!-- 3. OpenFeign (Inter-service sync call) -->
+		<!-- 3. OpenFeign (Inter-service sync call) + Resilience4j Circuit Breaker -->
 		<dependency>
 			<groupId>org.springframework.cloud</groupId>
 			<artifactId>spring-cloud-starter-openfeign</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.cloud</groupId>
+			<artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-aop</artifactId>
 		</dependency>
 
 		<!-- 4. Lombok 1.18.38 fix lỗi TypeTag UNKNOWN trên Java 21 -->
@@ -80,7 +96,19 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-amqp</artifactId>
-		</dependency>  
+		</dependency>
+
+		<!-- Redis Distributed Lock (Fail-Open fallback về PostgreSQL uq_quiz_attempts_active_student) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-redis</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>com.lms</groupId>
+			<artifactId>lms-common</artifactId>
+			<version>1.0.1</version>
+		</dependency>
 	</dependencies>
 
 	<dependencyManagement>

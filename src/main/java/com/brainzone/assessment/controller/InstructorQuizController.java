@@ -8,7 +8,6 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -19,6 +18,11 @@ import com.brainzone.assessment.dto.response.InstructorQuizDetailResponse;
 import com.brainzone.assessment.dto.response.QuizResponse;
 import com.brainzone.assessment.dto.response.QuizAnalyticsResponse;
 import com.brainzone.assessment.service.QuizService;
+import com.lms.common.context.UserContextHolder;
+import com.lms.common.enums.ErrorCode;
+import com.lms.common.enums.UserRole;
+import com.lms.common.exception.ForbiddenException;
+import com.lms.common.exception.UnauthorizedException;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -34,16 +38,12 @@ import com.brainzone.assessment.dto.response.PublishQuizResponse;
 @Slf4j
 public class InstructorQuizController {
     private final QuizService quizService;
-    private static final UUID DEFAULT_MOCK_INSTRUCTOR_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
     @PostMapping
     public ResponseEntity<QuizResponse> createQuiz(
-            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
             @Valid @RequestBody CreateQuizRequest request
     ) {
-        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
-            ? UUID.fromString(userIdHeader)
-            : DEFAULT_MOCK_INSTRUCTOR_ID;
+        UUID instructorId = requireInstructorId();
 
         log.info("Instructor {} creating quiz '{}'", instructorId, request.getTitle());
         QuizResponse response = quizService.createQuiz(instructorId, request);
@@ -52,12 +52,9 @@ public class InstructorQuizController {
 
     @PostMapping("/{id}/publish")
     public ResponseEntity<PublishQuizResponse> publishQuiz(
-            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
             @PathVariable UUID id
     ) {
-        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
-                ? UUID.fromString(userIdHeader)
-                : DEFAULT_MOCK_INSTRUCTOR_ID;
+        UUID instructorId = requireInstructorId();
         log.info("Instructor {} publishing quiz {}", instructorId, id);
         PublishQuizResponse response = quizService.publishQuiz(instructorId, id);
         return ResponseEntity.ok(response);
@@ -68,11 +65,9 @@ public class InstructorQuizController {
      */
     @GetMapping("/{id}")
     public ResponseEntity<InstructorQuizDetailResponse> getInstructorQuizDetail(
-            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
             @PathVariable UUID id
     ) {
-        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
-            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+        UUID instructorId = requireInstructorId();
 
         log.info("Instructor {} fetching quiz detail for quiz {}", instructorId, id);
         InstructorQuizDetailResponse response = quizService.getInstructorQuizDetail(instructorId, id);
@@ -84,12 +79,10 @@ public class InstructorQuizController {
      */
     @PutMapping("/{id}")
     public ResponseEntity<QuizResponse> updateQuiz(
-        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
         @PathVariable UUID id,
         @Valid @RequestBody UpdateQuizRequest request
     ){
-        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
-            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+        UUID instructorId = requireInstructorId();
         
         log.info("Instructor {} updating quiz {}", instructorId, id);
         QuizResponse response = quizService.updateQuiz(instructorId, id, request);
@@ -101,14 +94,23 @@ public class InstructorQuizController {
      */
     @GetMapping("/{id}/analytics")
     public ResponseEntity<QuizAnalyticsResponse> getQuizAnalytics(
-        @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
         @PathVariable UUID id
     ) {
-        UUID instructorId = (userIdHeader != null && !userIdHeader.isBlank())
-            ? UUID.fromString(userIdHeader) : DEFAULT_MOCK_INSTRUCTOR_ID;
+        UUID instructorId = requireInstructorId();
 
         log.info("Instructor {} fetching analytics for quiz {}", instructorId, id);
         QuizAnalyticsResponse response = quizService.getQuizAnalytics(instructorId, id);
         return ResponseEntity.ok(response);
+    }
+
+    private UUID requireInstructorId() {
+        UUID userId = UserContextHolder.getUserIdAsUuid();
+        if (userId == null) {
+            throw new UnauthorizedException(ErrorCode.UNAUTHORIZED, "Yêu cầu đăng nhập");
+        }
+        if (!UserContextHolder.hasRole(UserRole.ROLE_INSTRUCTOR)) {
+            throw new ForbiddenException(ErrorCode.FORBIDDEN, "Chỉ giảng viên mới có quyền truy cập");
+        }
+        return userId;
     }
 }

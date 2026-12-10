@@ -6,9 +6,11 @@ import java.time.Instant;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Random;
 import java.util.UUID;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,12 +18,15 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.LinkedHashMap;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
-import com.brainzone.assessment.client.EnrollmentClient;
+import com.brainzone.assessment.client.EnrollmentGuardClient;
+import com.brainzone.assessment.event.QuizSubmittedEventFactory;
 import com.brainzone.assessment.dto.request.CreateQuizRequest;
 import com.brainzone.assessment.dto.request.QuestionAssignmentRequest;
 import com.brainzone.assessment.dto.request.SubmitAnswerItemRequest;
@@ -68,6 +73,7 @@ import com.brainzone.assessment.repository.QuizRepository;
 import com.brainzone.assessment.repository.QuizAttemptRepository;
 import com.brainzone.assessment.repository.StudentAnswerRepository;
 import com.brainzone.assessment.repository.OutboxEventRepository;
+import com.brainzone.assessment.service.AssessmentDistributedLockService;
 import com.brainzone.assessment.service.QuizService;
 
 import lombok.RequiredArgsConstructor;
@@ -82,10 +88,13 @@ public class QuizServiceImpl implements QuizService {
     private final QuizQuestionRepository quizQuestionRepository;
     private final QuestionRepository questionRepository;
     private final QuizAttemptRepository quizAttemptRepository;
-    private final EnrollmentClient enrollmentClient;
+    private final EnrollmentGuardClient enrollmentGuardClient;
     private final ObjectMapper objectMapper;
     private final StudentAnswerRepository studentAnswerRepository;
     private final OutboxEventRepository outboxEventRepository;
+    private final AttemptTimeoutPersister attemptTimeoutPersister;
+    private final QuizSubmittedEventFactory quizSubmittedEventFactory;
+    private final AssessmentDistributedLockService distributedLockService;
 
     @Override
     @Transactional
@@ -235,11 +244,12 @@ public class QuizServiceImpl implements QuizService {
             .anyMatch(a -> Boolean.TRUE.equals(a.getPassed())
             || (a.getScorePercent() != null && a.getScorePercent().compareTo(quiz.getPassingScorePercent()) >= 0));
 
-        int remainingRetakes = Math.max(0, quiz.getMaxRetakes() - attemptsUsed);
-        
-        // Điều kiện được bấm bắt đầu: Bài thi phải PUBLISHED VÀ (đang có bài thi dở HOẶC còn lượt làm bài)
+        Integer remainingRetakes = calculateRemainingRetakes(quiz.getMaxRetakes(), attemptsUsed);
+        boolean hasRemainingAttempts = remainingRetakes == null || remainingRetakes > 0;
+
+        // Điều kiện được bấm bắt đầu: Bài thi phải PUBLISHED VÀ (đang có bài thi dở HOẶC không giới hạn / còn lượt làm bài)
         boolean canStart = quiz.getStatus() == QuizStatus.PUBLISHED
-                && (activeAttemptOpt.isPresent() || remainingRetakes > 0);
+                && (activeAttemptOpt.isPresent() || hasRemainingAttempts);
 
         return QuizOverviewResponse.builder()
                 .quizId(quiz.getId())
@@ -263,6 +273,22 @@ public class QuizServiceImpl implements QuizService {
     @Transactional
     public StartQuizResponse startQuiz(UUID studentId, UUID quizId) {
         log.info("Starting quiz attempt: studentId={}, quizId={}", studentId, quizId);
+
+        String lockKey = AssessmentDistributedLockService.startLockKey(studentId, quizId);
+        AssessmentDistributedLockService.LockHandle lock = distributedLockService.tryAcquire(
+                lockKey, AssessmentDistributedLockService.START_LOCK_TTL);
+        if (!lock.canProceed()) {
+            throw new AssessmentException(AssessmentErrorCode.ACTIVE_ATTEMPT_EXISTS);
+        }
+
+        try {
+            return doStartQuiz(studentId, quizId);
+        } finally {
+            distributedLockService.release(lock);
+        }
+    }
+
+    private StartQuizResponse doStartQuiz(UUID studentId, UUID quizId) {
 
         // 1. Tìm thông tin bài Quiz
         Quiz quiz = quizRepository.findById(quizId)
@@ -299,13 +325,14 @@ public class QuizServiceImpl implements QuizService {
             }
         }
 
-        // 5. Kiểm tra giới hạn số lượt thi lại
+        // 5. Kiểm tra giới hạn số lượt thi lại (BR-QUIZ-03: maxRetakes == 0 nghĩa là không giới hạn)
         long finishedAttempts = quizAttemptRepository.countByQuizIdAndStudentIdAndStatusNot(
             quizId, studentId, AttemptStatus.IN_PROGRESS
         );
 
-        if (finishedAttempts >= quiz.getMaxRetakes()) {
-            log.warn("Student {} reached max retakes ({}/{}) for quiz {}", studentId, finishedAttempts, quiz.getMaxRetakes(), quizId);
+        int maxRetakes = quiz.getMaxRetakes() != null ? quiz.getMaxRetakes() : 0;
+        if (maxRetakes > 0 && finishedAttempts >= maxRetakes) {
+            log.warn("Student {} reached max retakes ({}/{}) for quiz {}", studentId, finishedAttempts, maxRetakes, quizId);
             throw new AssessmentException(AssessmentErrorCode.MAX_RETAKES_REACHED);
         }
 
@@ -353,37 +380,30 @@ public class QuizServiceImpl implements QuizService {
     }
 
     /**
-     * Gọi OpenFeign sang Enrollment Service kiểm tra quyền thi (Fail-Closed)
+     * Gọi OpenFeign sang Enrollment Service qua Resilience4j CircuitBreaker + Retry (Fail-Closed)
      */
     private void validateEnrollmentPrerequisites(UUID studentId, UUID courseId, UUID quizId) {
-        try {
-            var response = enrollmentClient.checkEnrollment(studentId, courseId, quizId);
-            var check = response.getBody();
+        var check = enrollmentGuardClient.checkEnrollmentWithResilience(studentId, courseId, quizId);
 
-            if (check == null || !Boolean.TRUE.equals(check.isEnrolled())) {
-                log.warn("Student {} is NOT enrolled in course {}", studentId, courseId);
-                throw new AssessmentException(AssessmentErrorCode.NOT_ENROLLED);
-            }
+        if (check == null || !Boolean.TRUE.equals(check.isEnrolled())) {
+            log.warn("Student {} is NOT enrolled in course {}", studentId, courseId);
+            throw new AssessmentException(AssessmentErrorCode.NOT_ENROLLED);
+        }
 
-            if (!Boolean.TRUE.equals(check.isUnlocked())) {
-                log.warn("Quiz {} is LOCKED for student {}. Reason: {}", quizId, studentId, check.lockedReason());
-                throw new AssessmentException(AssessmentErrorCode.QUIZ_LOCKED);
-            }
-        } catch (AssessmentException ae) {
-            throw ae;
-        } catch (Exception e) {
-            log.error("Failed to verify enrollment with enrollment-service: {}", e.getMessage());
-            throw new AssessmentException(AssessmentErrorCode.ENROLLMENT_SERVICE_UNAVAILABLE);
+        if (!Boolean.TRUE.equals(check.isUnlocked())) {
+            log.warn("Quiz {} is LOCKED for student {}. Reason: {}", quizId, studentId, check.lockedReason());
+            throw new AssessmentException(AssessmentErrorCode.QUIZ_LOCKED);
         }
     }
 
     /**
-     * Đóng gói đề thi trả về học viên
+     * Đóng gói đề thi trả về học viên (BR-QUIZ-04):
+     * Giữ nguyên thứ tự câu hỏi đã lưu trong attempt.getShuffledQuestionIds() và xáo trộn phương án
+     * theo seed cố định (attemptId, questionId) để F5 hoặc đổi thiết bị KHÔNG bị đảo lại đề.
      */
     private StartQuizResponse buildExamResponse(QuizAttempt attempt, Quiz quiz, long remainingSeconds) {
         List<QuizQuestion> quizQuestions = quizQuestionRepository.findByQuizIdOrderByQuestionOrderAsc(quiz.getId());
-        List<QuizQuestion> questionsToRender = new ArrayList<>(quizQuestions);
-        Collections.shuffle(questionsToRender);
+        List<QuizQuestion> questionsToRender = resolveOrderedQuestions(attempt, quizQuestions);
 
         List<ExamQuestionResponse> renderedQuestions = new ArrayList<>();
         int qOrder = 1;
@@ -391,7 +411,13 @@ public class QuizServiceImpl implements QuizService {
         for (QuizQuestion qq : questionsToRender) {
             Question q = qq.getQuestion();
             List<Answer> answers = new ArrayList<>(q.getAnswers());
-            Collections.shuffle(answers); // Xáo trộn ngẫu nhiên các phương án lựa chọn
+            answers.sort(Comparator.comparing(
+                    Answer::getDisplayOrder,
+                    Comparator.nullsLast(Comparator.naturalOrder())
+            ).thenComparing(Answer::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+
+            // Xáo trộn phương án cố định theo phiên thi (attemptId + questionId) để chống lộ đề và bất biến khi F5
+            Collections.shuffle(answers, buildDeterministicRandom(attempt.getId(), q.getId()));
 
             List<ExamAnswerResponse> renderedAnswers = new ArrayList<>();
             int aOrder = 1;
@@ -426,10 +452,83 @@ public class QuizServiceImpl implements QuizService {
                 .build();
     }
 
+    private List<QuizQuestion> resolveOrderedQuestions(QuizAttempt attempt, List<QuizQuestion> quizQuestions) {
+        String shuffledJson = attempt.getShuffledQuestionIds();
+        if (shuffledJson == null || shuffledJson.isBlank()) {
+            return new ArrayList<>(quizQuestions);
+        }
+
+        try {
+            List<String> savedOrder = objectMapper.readValue(shuffledJson, new TypeReference<List<String>>() {});
+            if (savedOrder == null || savedOrder.isEmpty()) {
+                return new ArrayList<>(quizQuestions);
+            }
+
+            Map<UUID, QuizQuestion> byQuestionId = new LinkedHashMap<>();
+            for (QuizQuestion qq : quizQuestions) {
+                byQuestionId.put(qq.getQuestion().getId(), qq);
+            }
+
+            List<QuizQuestion> ordered = new ArrayList<>(quizQuestions.size());
+            for (String rawId : savedOrder) {
+                try {
+                    UUID qId = UUID.fromString(rawId);
+                    QuizQuestion matched = byQuestionId.remove(qId);
+                    if (matched != null) {
+                        ordered.add(matched);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    log.warn("Invalid question UUID '{}' in shuffled_question_ids for attempt {}", rawId, attempt.getId());
+                }
+            }
+            // Fallback an toàn nếu đề có câu hỏi chưa nằm trong snapshot cũ
+            ordered.addAll(byQuestionId.values());
+            return ordered;
+        } catch (Exception e) {
+            log.warn("Failed to parse shuffled_question_ids for attempt {}, falling back to default order: {}",
+                    attempt.getId(), e.getMessage());
+            return new ArrayList<>(quizQuestions);
+        }
+    }
+
+    private Random buildDeterministicRandom(UUID attemptId, UUID questionId) {
+        long seed = 0L;
+        if (attemptId != null) {
+            seed ^= attemptId.getMostSignificantBits() ^ attemptId.getLeastSignificantBits();
+        }
+        if (questionId != null) {
+            seed ^= (questionId.getMostSignificantBits() * 31L) ^ questionId.getLeastSignificantBits();
+        }
+        return new Random(seed);
+    }
+
+    private Integer calculateRemainingRetakes(Integer maxRetakes, int attemptsUsed) {
+        if (maxRetakes == null || maxRetakes == 0) {
+            return null;
+        }
+        return Math.max(0, maxRetakes - attemptsUsed);
+    }
+
     @Override
     @Transactional
     public SubmitQuizResponse submitQuiz(UUID studentId, UUID attemptId, SubmitQuizRequest request) {
         log.info("Submitting quiz attempt: studentId={}, attemptId={}", studentId, attemptId);
+
+        String lockKey = AssessmentDistributedLockService.submitLockKey(attemptId);
+        AssessmentDistributedLockService.LockHandle lock = distributedLockService.tryAcquire(
+                lockKey, AssessmentDistributedLockService.SUBMIT_LOCK_TTL);
+        if (!lock.canProceed()) {
+            throw new AssessmentException(AssessmentErrorCode.ATTEMPT_ALREADY_SUBMITTED);
+        }
+
+        try {
+            return doSubmitQuiz(studentId, attemptId, request);
+        } finally {
+            distributedLockService.release(lock);
+        }
+    }
+
+    private SubmitQuizResponse doSubmitQuiz(UUID studentId, UUID attemptId, SubmitQuizRequest request) {
 
         // 1. Tìm phiên làm bài thi
         QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
@@ -446,12 +545,11 @@ public class QuizServiceImpl implements QuizService {
             return buildAlreadyGradedResponse(attempt);
         }
 
-        // 3. Kiểm tra Grace Period 15s
+        // 3. Kiểm tra Grace Period 15s (Commit TIMED_OUT bằng REQUIRES_NEW trước khi ném 422 ATTEMPT_EXPIRED để không bị rollback)
         Instant submittedAt = Instant.now();
         if (submittedAt.isAfter(attempt.getExpiresAt().plusSeconds(15))) {
             log.warn("Attempt {} expired! Submitted at {}, expired at +15s {}", attemptId, submittedAt, attempt.getExpiresAt().plusSeconds(15));
-            attempt.setStatus(AttemptStatus.TIMED_OUT);
-            quizAttemptRepository.save(attempt);
+            attemptTimeoutPersister.markTimedOutInNewTransaction(attemptId, attempt.getExpiresAt());
             throw new AssessmentException(
                 AssessmentErrorCode.ATTEMPT_EXPIRED,
                 "Thời gian làm bài đã hết vượt quá Grace Period 15 giây."
@@ -548,32 +646,19 @@ public class QuizServiceImpl implements QuizService {
         attempt.setPassed(passed);
         quizAttemptRepository.saveAndFlush(attempt);
 
-        // 8. GHI BẢN GHI TRANSACTIONAL OUTBOX (Đảm bảo tính nguyên tử: lỗi Outbox = Rollback toàn bộ giao dịch)
-        try {
-            Map<String, Object> eventPayload = new HashMap<>();
-            eventPayload.put("eventId", UUID.randomUUID().toString());
-            eventPayload.put("eventType", "QUIZ_SUBMITTED");
-            eventPayload.put("occurredAt", submittedAt.toString());
-            eventPayload.put("attemptId", attempt.getId().toString());
-            eventPayload.put("quizId", quiz.getId().toString());
-            eventPayload.put("studentId", studentId.toString());
-            eventPayload.put("courseId", quiz.getCourseId().toString());
-            eventPayload.put("scorePercent", scorePercent);
-            eventPayload.put("passed", passed);
-            eventPayload.put("attemptNumber", attempt.getAttemptNumber());
-
-            OutboxEvent outboxEvent = OutboxEvent.builder()
-                .aggregateType("QUIZ_ATTEMPT")
-                .aggregateId(attempt.getId())
-                .eventType("QUIZ_SUBMITTED")
-                .payload(objectMapper.writeValueAsString(eventPayload))
-                .status(OutboxStatus.PENDING)
-                .build();
-            outboxEventRepository.save(outboxEvent);
-        } catch (Exception e) {
-            log.error("Failed to persist transactional outbox event for attempt {}: {}", attempt.getId(), e.getMessage(), e);
-            throw new RuntimeException("Lỗi lưu trữ bản ghi sự kiện Outbox: " + e.getMessage(), e);
-        }
+        // 8. GHI BẢN GHI TRANSACTIONAL OUTBOX CHUẨN 7-FIELD DomainEventEnvelope (ADR-001, ADR-002)
+        OutboxEvent outboxEvent = quizSubmittedEventFactory.createOutboxEvent(
+                attempt,
+                quiz,
+                scorePercent,
+                maxScore,
+                passed,
+                bestScore,
+                isBestScoreUpdated,
+                false,
+                submittedAt
+        );
+        outboxEventRepository.save(outboxEvent);
 
         return SubmitQuizResponse.builder()
                 .attemptId(attempt.getId())
@@ -618,6 +703,22 @@ public class QuizServiceImpl implements QuizService {
     @Transactional
     public AutoSubmitQuizResponse autoSubmitQuiz(UUID studentId, UUID attemptId, AutoSubmitQuizRequest request) {
         log.info("Auto-submitting quiz attempt: studentId={}, attemptId={}", studentId, attemptId);
+
+        String lockKey = AssessmentDistributedLockService.submitLockKey(attemptId);
+        AssessmentDistributedLockService.LockHandle lock = distributedLockService.tryAcquire(
+                lockKey, AssessmentDistributedLockService.SUBMIT_LOCK_TTL);
+        if (!lock.canProceed()) {
+            throw new AssessmentException(AssessmentErrorCode.ATTEMPT_ALREADY_SUBMITTED);
+        }
+
+        try {
+            return doAutoSubmitQuiz(studentId, attemptId, request);
+        } finally {
+            distributedLockService.release(lock);
+        }
+    }
+
+    private AutoSubmitQuizResponse doAutoSubmitQuiz(UUID studentId, UUID attemptId, AutoSubmitQuizRequest request) {
 
         // 1. Tìm phiên làm bài thi
         QuizAttempt attempt = quizAttemptRepository.findById(attemptId)
@@ -711,33 +812,19 @@ public class QuizServiceImpl implements QuizService {
         attempt.setPassed(passed);
         quizAttemptRepository.saveAndFlush(attempt);
 
-        // 7. GHI TRANSACTIONAL OUTBOX (Đảm bảo tính nguyên tử: hỏng Outbox = Rollback toàn bộ giao dịch)
-        try {
-            Map<String, Object> eventPayload = new HashMap<>();
-            eventPayload.put("eventId", UUID.randomUUID().toString());
-            eventPayload.put("eventType", "QUIZ_SUBMITTED");
-            eventPayload.put("occurredAt", submittedAt.toString());
-            eventPayload.put("attemptId", attempt.getId().toString());
-            eventPayload.put("quizId", quiz.getId().toString());
-            eventPayload.put("studentId", studentId.toString());
-            eventPayload.put("courseId", quiz.getCourseId().toString());
-            eventPayload.put("scorePercent", scorePercent);
-            eventPayload.put("passed", passed);
-            eventPayload.put("status", AttemptStatus.TIMED_OUT.name());
-            eventPayload.put("attemptNumber", attempt.getAttemptNumber());
-
-            OutboxEvent outboxEvent = OutboxEvent.builder()
-                .aggregateType("QUIZ_ATTEMPT")
-                .aggregateId(attempt.getId())
-                .eventType("QUIZ_SUBMITTED")
-                .payload(objectMapper.writeValueAsString(eventPayload))
-                .status(OutboxStatus.PENDING)
-                .build();
-            outboxEventRepository.save(outboxEvent);
-        } catch (Exception e) {
-            log.error("Failed to persist transactional outbox event in auto-submit for attempt {}: {}", attempt.getId(), e.getMessage(), e);
-            throw new RuntimeException("Lỗi lưu trữ bản ghi sự kiện Outbox trong auto-submit: " + e.getMessage(), e);
-        }
+        // 7. GHI TRANSACTIONAL OUTBOX CHUẨN 7-FIELD DomainEventEnvelope (ADR-001, ADR-002)
+        OutboxEvent outboxEvent = quizSubmittedEventFactory.createOutboxEvent(
+                attempt,
+                quiz,
+                scorePercent,
+                maxScore,
+                passed,
+                bestScore,
+                isBestScoreUpdated,
+                true,
+                submittedAt
+        );
+        outboxEventRepository.save(outboxEvent);
 
         return AutoSubmitQuizResponse.builder()
                 .attemptId(attempt.getId())
@@ -802,7 +889,7 @@ public class QuizServiceImpl implements QuizService {
             .filter(a -> a.getStatus() != AttemptStatus.IN_PROGRESS)
             .count();
 
-        int remainingRetakes = Math.max(0, quiz.getMaxRetakes() - attemptsUsed);
+        Integer remainingRetakes = calculateRemainingRetakes(quiz.getMaxRetakes(), attemptsUsed);
 
         BigDecimal bestScore = allAttempts.stream()
             .filter(a -> a.getStatus() != AttemptStatus.IN_PROGRESS)

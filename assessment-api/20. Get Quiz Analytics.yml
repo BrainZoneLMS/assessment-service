@@ -6,6 +6,12 @@ info:
 http:
   method: GET
   url: http://localhost:8084/api/v1/instructor/quizzes/d8a8ad20-42ab-4b2e-b49b-32245838afb4/analytics
+  headers:
+    - name: X-User-Id
+      value: 22222222-2222-2222-2222-222222222222
+  body:
+    type: none
+    data: {}
   auth: inherit
 
 settings:
