@@ -7,11 +7,14 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -89,6 +92,42 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setTitle(ex.getErrorCode().getDefaultTitle());
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("code", ex.getErrorCode().name());
+        problem.setProperty("timestamp", Instant.now().toString());
+        return problem;
+    }
+
+    /**
+     * 2c. Xử lý xung đột đồng thời (Optimistic Locking / Unique Constraint Race Condition) -> 409 Conflict chuẩn RFC 7807.
+     */
+    @ExceptionHandler({
+            ObjectOptimisticLockingFailureException.class,
+            OptimisticLockingFailureException.class,
+            DataIntegrityViolationException.class
+    })
+    public ProblemDetail handleConcurrencyConflictException(Exception ex, HttpServletRequest request) {
+        log.warn("Concurrency or data integrity conflict [URI: {}]: {}", request.getRequestURI(), ex.getMessage());
+
+        String message = ex.getMessage();
+        boolean isActiveAttemptConflict = message != null && message.contains("uq_quiz_attempts_active_student");
+
+        String errorCode = isActiveAttemptConflict
+                ? AssessmentErrorCode.ACTIVE_ATTEMPT_EXISTS.name()
+                : "CONCURRENT_CONFLICT";
+        String typeSlug = isActiveAttemptConflict
+                ? "active-attempt-exists"
+                : "concurrent-conflict";
+        String title = isActiveAttemptConflict
+                ? AssessmentErrorCode.ACTIVE_ATTEMPT_EXISTS.getTitle()
+                : "Conflict";
+        String detail = isActiveAttemptConflict
+                ? AssessmentErrorCode.ACTIVE_ATTEMPT_EXISTS.getDefaultMessage()
+                : "Yêu cầu bị xung đột dữ liệu do thao tác đồng thời. Vui lòng thử lại.";
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, detail);
+        problem.setType(URI.create("https://api.lms.com/errors/" + typeSlug));
+        problem.setTitle(title);
+        problem.setInstance(URI.create(request.getRequestURI()));
+        problem.setProperty("code", errorCode);
         problem.setProperty("timestamp", Instant.now().toString());
         return problem;
     }

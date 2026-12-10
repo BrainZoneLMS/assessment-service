@@ -1,5 +1,6 @@
 package com.brainzone.assessment.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -36,5 +37,11 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttempt, UUID> 
     List<QuizAttempt> findByQuizIdInAndStatusIn(
         List<UUID> quizIds,
         Collection<AttemptStatus> statuses
+    );
+
+    // Timeout Sweeper: Quét tối đa 50 phiên IN_PROGRESS đã quá hạn (tận dụng partial index idx_quiz_attempts_timeout_sweeper)
+    List<QuizAttempt> findTop50ByStatusAndExpiresAtBeforeOrderByExpiresAtAsc(
+        AttemptStatus status,
+        Instant cutoff
     );
 }
